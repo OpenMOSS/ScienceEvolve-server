@@ -2,7 +2,7 @@
 
 [← Back to README](../../README.md) · [中文首页](../../README_zh-CN.md)
 
-This runbook covers the production operating boundary for OpenFARS Git-on
+This runbook covers the production operating boundary for ScienceEvolve Git-on
 collaboration. It describes supported recovery and operator actions; it is not
 an acceptance report.
 
@@ -15,11 +15,11 @@ projects; do not use them to migrate a running v2 project's native sessions.
 
 ## Supported deployment envelope
 
-- Run exactly one OpenFARS writer service for a data directory, on one host.
+- Run exactly one ScienceEvolve writer service for a data directory, on one host.
   The collaboration authority is SQLite with a renewable service writer lease;
   multi-host writers and rolling active/active failover are unsupported.
 - Run the server, web application, database schema, Harness adapters, and
-  resident process protocol from the same OpenFARS build. Mixed-version rolling
+  resident process protocol from the same ScienceEvolve build. Mixed-version rolling
   operation is unsupported.
 - The Git provider in this release is GitHub for an authenticated user. Set up
   a GitHub OAuth App and configure `SCIENCEEVOLVE_GITHUB_OAUTH_CLIENT_ID`,
@@ -27,15 +27,15 @@ projects; do not use them to migrate a running v2 project's native sessions.
   `SCIENCEEVOLVE_GITHUB_OAUTH_CLIENT_SECRET_FILE`, and
   `SCIENCEEVOLVE_GITHUB_OAUTH_CALLBACK_URL`. The current authenticated-user flow
   requests `repo` for personal repository creation and repository/PR
-  operations. OpenFARS does not request `workflow` or create GitHub Actions
+  operations. ScienceEvolve does not request `workflow` or create GitHub Actions
   workflows.
-- Codex, Claude Code, DSH, and pi are real resident Harness implementations.
+- Codex, DSH, and pi are real resident Harness implementations.
   Each configured Harness binary, gateway, and model route must pass the
   product's validation before it is admitted to a project. DSH crash recovery
   uses durable transcript rehydration rather than claiming native same-session
   resume.
 - Git branches, linked worktrees, commits, pull requests, and failed execution
-  attempts are durable evidence. OpenFARS intentionally does not delete them
+  attempts are durable evidence. ScienceEvolve intentionally does not delete them
   automatically.
 
 ## Preflight
@@ -45,7 +45,7 @@ Before enabling Git-on collaboration:
 1. Verify that the data directory and repository/worktree filesystem are on the
    supported single host, are writable by the service account, and have enough
    free bytes and inodes for retained history.
-2. Verify that no other OpenFARS service owns or is trying to acquire the same
+2. Verify that no other ScienceEvolve service owns or is trying to acquire the same
    SQLite writer lease. A second writer must fail closed; do not work around the
    lease by copying or editing the database.
 3. Open the global GitHub account library, complete OAuth login, verify the
@@ -62,7 +62,7 @@ Before enabling Git-on collaboration:
 
 ## Git-on initialization and retry
 
-Initialization is a durable, idempotent operation. OpenFARS records the planned
+Initialization is a durable, idempotent operation. ScienceEvolve records the planned
 operation, creates or observes the GitHub repository with the selected
 visibility (Private by default), initializes the local repository, and
 finalizes the same operation identity. If a response is
@@ -81,7 +81,7 @@ response:
 4. Do not delete and recreate the remote repository, remove the local
    repository, or edit the operation journal to force a fresh attempt.
 
-OpenFARS does not delete a remote repository on retry, cancellation, failure,
+ScienceEvolve does not delete a remote repository on retry, cancellation, failure,
 or project restart. Destructive provider administration remains outside the
 product recovery contract.
 
@@ -132,10 +132,10 @@ not business artifacts.
 
 The collaboration UI is an observation surface. Repository, branch, worktree,
 commit, PR, mergeability, blocker, attempt, and artifact views are read-only.
-There are no OpenFARS UI actions for merge, revert, force-push, branch deletion,
-worktree cleanup, or repository deletion. A link to GitHub leaves OpenFARS and
+There are no ScienceEvolve UI actions for merge, revert, force-push, branch deletion,
+worktree cleanup, or repository deletion. A link to GitHub leaves ScienceEvolve and
 may expose actions allowed by that external account; those actions are governed
-by GitHub, not by the OpenFARS UI contract.
+by GitHub, not by the ScienceEvolve UI contract.
 
 ## Inbox and checkpoint isolation
 
@@ -157,7 +157,7 @@ are never reused.
 
 Do not move an Inbox into a worktree, remove the ignore rule, replace
 `.scienceevolve` with a link, or run service checkpoints by hand. The private-index
-boundary guarantees that OpenFARS's checkpoint operation does not hash or
+boundary guarantees that ScienceEvolve's checkpoint operation does not hash or
 commit the Inbox and that a concurrent shared-index stage cannot enter its
 tree. It does not make a same-UID, yolo-capable worker unable to invoke Git
 itself: such a process can write an otherwise unreachable secret blob to the
@@ -169,7 +169,7 @@ same-UID yolo as the disclosed containment limitation.
 
 ### Pause
 
-Pause is a safe-point operation. OpenFARS first lets an active model turn reach
+Pause is a safe-point operation. ScienceEvolve first lets an active model turn reach
 its turn boundary, blocks new turns, and then pauses the resident processes.
 Git/provider mutations already committed before the safe point remain durable.
 
@@ -217,11 +217,11 @@ the fenced state machine, but its history remains provider evidence.
 | Condition | Expected behavior | Operator action |
 | --- | --- | --- |
 | GitHub authorization loss | The project pauses or the execution remains at a durable authorization boundary. Persisted model output and Git stage are retained. | Restore the credential/scope for the intended account, verify provider access, then Resume. Do not rerun or delete the execution manually. |
-| Lost GitHub response | OpenFARS re-observes repository/PR/merge facts and reuses the durable operation id. | Check the read-only provider facts. If state remains uncertain, fix connectivity and Resume; do not create a replacement PR by hand. |
+| Lost GitHub response | ScienceEvolve re-observes repository/PR/merge facts and reuses the durable operation id. | Check the read-only provider facts. If state remains uncertain, fix connectivity and Resume; do not create a replacement PR by hand. |
 | Independent Main failure | Main authority is frozen. Recovery requires prior-process stop proof and is bounded; exhausted recovery pauses for operator intervention. | Correct the Harness/gateway/capacity fault, confirm only the current service version is running, and Resume. |
-| Group leader failure | The old coordinator epoch is stop-confirmed before a fresh coordinator epoch opens. An eligible non-Main leader may be substituted by Main through the durable state transition. | Restore the failed Harness route if needed and observe the new coordinator epoch. Never start a second leader outside OpenFARS. |
+| Group leader failure | The old coordinator epoch is stop-confirmed before a fresh coordinator epoch opens. An eligible non-Main leader may be substituted by Main through the durable state transition. | Restore the failed Harness route if needed and observe the new coordinator epoch. Never start a second leader outside ScienceEvolve. |
 | Member failure | The old execution epoch is fenced and stop-confirmed. Handoff/recovery preserves the old attempt and gives the successor a fresh writer epoch and durable provenance. | Fix the underlying fault and let Resume/recovery perform reassignment. Keep the predecessor branch/worktree/PR intact. |
-| Merge conflict | The owning retained execution resolves the prepared conflict and pushes a new fenced checkpoint; OpenFARS never selects `ours`/`theirs` silently. | Inspect conflict/blocker facts. Restore the owner Harness or resolve external policy blockers, then Resume. |
+| Merge conflict | The owning retained execution resolves the prepared conflict and pushes a new fenced checkpoint; ScienceEvolve never selects `ours`/`theirs` silently. | Inspect conflict/blocker facts. Restore the owner Harness or resolve external policy blockers, then Resume. |
 | Service crash/restart | SQLite facts, launch provenance, process claims, markers, and provider observations are reconciled before a new writer opens. | Restart exactly one service using the same build and data directory. Do not delete runtime markers or launch claims to make recovery proceed. |
 | Stop proof cannot be established | Ownership remains fenced and the project pauses/fails closed rather than opening a competing writer. | Investigate the process namespace, service account, `/proc` access, and retained claim/marker files. Escalate; do not edit the claim or advance epochs manually. |
 
@@ -232,7 +232,7 @@ can invalidate recovery and are unsupported.
 
 ## Upgrade: drain and restart one version
 
-Do not perform an in-place rolling upgrade with old and new OpenFARS services
+Do not perform an in-place rolling upgrade with old and new ScienceEvolve services
 overlapping on the same data directory.
 
 1. Stop admission of new project work at the ingress/operator layer.
@@ -245,7 +245,7 @@ overlapping on the same data directory.
 4. If a backup is required, take a storage-consistent snapshot only after the
    writer is stopped. Keep the SQLite database, project state, repositories,
    linked worktrees, runtime evidence, and permissions together.
-5. Deploy one internally consistent OpenFARS build (server, web assets, schema,
+5. Deploy one internally consistent ScienceEvolve build (server, web assets, schema,
    Harness adapters, and resident protocol) and start exactly one writer.
 6. Verify writer-lease acquisition and startup reconciliation before restoring
    admission. Resume paused projects gradually while watching authorization,
@@ -299,9 +299,9 @@ authority is absent before ownership advances.
 
 This is strong crash fencing for the trusted, cooperative CLI behavior used by
 the four supported Harness adapters. It is **not whole-process-tree OS
-isolation** when OpenFARS is deployed without a controlling cgroup (or an
+isolation** when ScienceEvolve is deployed without a controlling cgroup (or an
 equivalent external containment boundary). A non-cooperative CLI can call
-`setsid`/`setpgid`, clear the OpenFARS authority environment, and thereby escape
+`setsid`/`setpgid`, clear the ScienceEvolve authority environment, and thereby escape
 both the original process group and the supplemental environment scan. Do not
 claim that the current process-group proof contains hostile arbitrary child
 processes.
@@ -309,7 +309,7 @@ processes.
 Operate only trusted Harness binaries under a dedicated service account. If
 hostile-code process-tree containment is a requirement, provide and validate an
 external OS/container cgroup boundary and an incident-time way to terminate the
-entire unit; that deployment control is outside the current OpenFARS resident
+entire unit; that deployment control is outside the current ScienceEvolve resident
 claim protocol.
 
 ## Retention and capacity

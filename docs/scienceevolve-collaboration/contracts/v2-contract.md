@@ -1,4 +1,4 @@
-# OpenFARS collaboration contract v2
+# ScienceEvolve collaboration contract v2
 
 [← Back to README](../../../README.md) · [中文首页](../../../README_zh-CN.md)
 
@@ -267,7 +267,7 @@ the shared index cannot enter that service checkpoint.
 
 This is a commit-tree integrity boundary, not whole-UID confinement. A
 same-UID/yolo worker that directly invokes Git can create an unreachable object
-in the shared object database; OpenFARS does not claim otherwise. The trusted
+in the shared object database; ScienceEvolve does not claim otherwise. The trusted
 checkpoint never hashes the reserved Inbox and never references it from the
 accepted commit.
 
