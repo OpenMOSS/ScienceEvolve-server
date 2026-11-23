@@ -137,6 +137,7 @@ export const AgentCallGraph = memo(function AgentCallGraph({
   events,
   harnesses,
   runtime,
+  historyOnly = false,
   hasOlder = false,
   historyLoading = false,
   historyError = "",
@@ -146,6 +147,7 @@ export const AgentCallGraph = memo(function AgentCallGraph({
   events: AgentEvent[];
   harnesses?: ReadonlyArray<Pick<HarnessCatalogEntry, "id" | "label">>;
   runtime?: WorkflowRuntimeState;
+  historyOnly?: boolean;
   hasOlder?: boolean;
   historyLoading?: boolean;
   historyError?: string;
@@ -166,15 +168,15 @@ export const AgentCallGraph = memo(function AgentCallGraph({
   };
 
   return (
-    <aside className="workspace-panel agent-call-graph-panel" role="region" aria-label="Agent 调用轨迹图">
+    <aside className="workspace-panel agent-call-graph-panel" role="region" aria-label={historyOnly ? "Agent 调用记录" : "Agent 调用轨迹图"}>
       <div className="agent-call-graph-scroll">
-        <div className="agent-call-runtime-map" data-runtime-ledger="true">
+        {!historyOnly && <div className="agent-call-runtime-map" data-runtime-ledger="true">
           <WorkflowCanvasRuntime project={project} events={events} harnesses={harnesses} runtime={runtime} />
-        </div>
+        </div>}
 
         <h2 className="agent-call-ledger-title">调用记录</h2>
         <div className="agent-call-page-row">
-          <span>{calls.length ? `${pageStart + 1}–${pageStart + visibleCalls.length} / ${calls.length}` : "尚无调用"}{hasOlder && calls.length > 0 && "（已加载）"}</span>
+          <span>{calls.length ? `${pageStart + 1}–${pageStart + visibleCalls.length} / ${calls.length}` : (historyOnly ? "已加载的记录中尚无调用" : "尚无调用")}{hasOlder && calls.length > 0 && "（已加载）"}</span>
           <div>
             {hasOlder && <Button type="button" variant="ghost" data-size="small" disabled={historyLoading} onClick={() => { void onLoadOlder?.(); }}>
               {historyLoading ? "正在加载…" : "加载更早调用"}
@@ -192,7 +194,7 @@ export const AgentCallGraph = memo(function AgentCallGraph({
           <div className="agent-call-sequence" aria-label="调用记录">
             {visibleCalls.map((call, index) => {
               const number = pageStart + index + 1;
-              const current = isAgentInvocationActive(call, project, calls);
+              const current = !historyOnly && isAgentInvocationActive(call, project, calls);
               return (
                 <div className={current ? "current" : ""} key={call.id}>
                   <span className="agent-call-sequence-number">{number}</span>

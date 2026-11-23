@@ -519,6 +519,18 @@
   min-height: 0;
 }
 
+.workspace-preview-roster {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.workspace-preview-snapshot {
+  flex: none;
+  margin: 12px;
+}
+
 .project-file-page {
   display: flex;
   flex-direction: column;
