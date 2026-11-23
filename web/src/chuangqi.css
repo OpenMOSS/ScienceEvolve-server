@@ -515,6 +515,40 @@
   background: var(--surface-soft);
 }
 
+.workspace-inspector > .scion-side-panel {
+  min-height: 0;
+}
+
+.main-assistance-panel {
+  flex: none;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.main-assistance-panel summary {
+  cursor: pointer;
+}
+
+.main-assistance-panel > summary {
+  font-weight: 600;
+}
+
+.main-assistance-records {
+  max-height: min(28dvh, 18rem);
+  overflow: auto;
+}
+
+.main-assistance-records > details {
+  margin-top: 8px;
+}
+
+.main-assistance-records pre {
+  white-space: pre-wrap;
+}
+
 .scion-side-panel[data-component="tabs"][data-variant="pill"] [data-slot="tabs-list"] {
   flex-shrink: 0;
   padding-inline: 12px;

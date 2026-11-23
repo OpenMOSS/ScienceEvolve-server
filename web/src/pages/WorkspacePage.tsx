@@ -4066,7 +4066,6 @@ export function WorkspacePage({
           </div>}
         </aside>
 
-      {Boolean(project.mainAssistance?.length) && <MainAssistancePanel records={project.mainAssistance!} />}
       {project.searchTree && <SearchTreePanel projectId={project.id} />}
       {Boolean(project.orchestration.gates?.length) && <WorkflowGateRuns runs={project.workflowGates ?? []} />}
 
@@ -4383,6 +4382,7 @@ export function WorkspacePage({
               content: <ContextPanel project={performanceProject} events={recentOperationalEvents} eventCount={totalEventCount}
                 artifactCount={artifactSummary?.total ?? 0} queue={queue} queueError={queueError} livePerformance={livePerformance} /> }
           ]} />
+          {Boolean(project.mainAssistance?.length) && <MainAssistancePanel records={project.mainAssistance!} />}
         </section>
       </div>
 

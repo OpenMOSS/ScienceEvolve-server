@@ -1,4 +1,4 @@
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { MainAssistancePanel } from "./MainAssistancePanel";
 import { normalizeProject } from "../lib";
@@ -19,8 +19,18 @@ describe("Main assistance presentation", () => {
   });
   it("shows retained late replies and processing failures without task restart controls", () => {
     render(<MainAssistancePanel records={[{ ...record, delivery: { status: "late" } }, { ...record, id: "failed", status: "failed", reply: undefined, delivery: undefined, error: "Main invocation failed" }]} />);
-    expect(screen.getByText("原任务已结束，迟到答复已保留")).toBeInTheDocument();
+    const summary = screen.getByText("Main 求助记录（2）");
+    const failure = screen.getByText("worker · Main 处理失败");
+    expect(failure).not.toBeVisible();
+    fireEvent.click(summary);
+    expect(failure).toBeVisible();
+    fireEvent.click(failure);
+    expect(screen.getByRole("alert")).toBeVisible();
     expect(screen.getByRole("alert")).toHaveTextContent("Main invocation failed");
+    fireEvent.click(screen.getByText("worker · 答复已保存"));
+    expect(screen.getByText("原任务已结束，迟到答复已保留")).toBeVisible();
+    fireEvent.click(summary);
+    expect(failure).not.toBeVisible();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });
