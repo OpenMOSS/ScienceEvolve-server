@@ -92,7 +92,8 @@ import {
 import { cancellationLabel, type CancellationRequest } from "./cancellation.js";
 import { scanWorkspace, type WorkspaceFileStamp } from "./workspace-checkpoint.js";
 import { serialTaskRecoveryMessage } from "./serial-task-recovery.js";
-import { serialMainSourceIsDiagnostic } from "./workflow-input.js";
+import { serialMainSourceIsDiagnostic, serialWorkflowMessages, workflowMessagesText } from "./workflow-input.js";
+import { shortenSerialHandoff } from "./serial-handoff-delivery.js";
 import {
   DEFAULT_HARNESS_ID,
   type AgentProtocol
@@ -139,7 +140,6 @@ import { workflowProgressPercent } from "./workflow-progress.js";
 import {
   BUILTIN_AGENT_PROMPTS,
   buildAgentDispatchSummary,
-  buildInboxMarkdown,
   buildMainCapabilitySnapshot,
   buildMainInvocationContext,
   mainHandoffMarkdown,
@@ -3647,6 +3647,41 @@ export class Orchestrator {
     this.clearQueueEntry(state);
   }
 
+  private async runHandoffRewrite(state: ProjectState, author: AgentName,
+    input: { invocationId: string; taskSessionId: string; resumeThreadId: string; message: string },
+    onTrace: TraceSink, onModelActivity: AgentRunRequest["onModelActivity"], parentSignal: AbortSignal): Promise<AgentRunResult> {
+    const project = projectSnapshotForAgent(state, author, []);
+    const config = project.agents[author];
+    if (config.gatewaySnapshot) await this.gatewayStore?.assertAllowedNetworkTarget(config.gatewaySnapshot.url);
+    const projectPath = this.storage.projectDir(state.id);
+    const workspacePath = await this.storage.roleWorkspace(state.id, author, input.invocationId);
+    const runtimePath = await this.storage.invocationRuntimePath(state.id, input.invocationId);
+    const inboxPath = await this.storage.writeInbox(state, author, input.invocationId, input.message);
+    const selected = await this.skills.forSelections([...config.skills, ...config.autoSkills]);
+    const projectSkills = await materializeProjectSkills(projectPath, state.skillDefinitions);
+    const skillPaths = await this.skills.resolveConfigured(selected, config.skills, projectSkills);
+    const autoSkillPaths = await this.skills.resolveConfigured(selected, config.autoSkills, projectSkills);
+    const mcpFailure = new AbortController();
+    const signal = AbortSignal.any([parentSignal, mcpFailure.signal]);
+    const mcps = await startProjectMcps({ definitions: state.mcpDefinitions, servers: config.mcpServers,
+      projectPath, workspacePath, runtimePath, signal, onFailure: error => mcpFailure.abort(error) });
+    try {
+      config.mcpServers = mcps.servers;
+      const result = await this.runner.run({ project, agent: author, kind: agentKindForState(state, author),
+        permission: config.permission, projectPath, workspacePath, runtimePath, inboxPath, schemaPath: "",
+        skillPaths, autoSkillPaths, availableSkillPaths: [...selected.map(skill => skill.path), ...Object.values(projectSkills)],
+        invocationId: input.invocationId, resumeThreadId: input.resumeThreadId, taskSessionId: input.taskSessionId,
+        sessionContinuity: "strict", handoffRewrite: true, onModelActivity,
+        onTokenUsage: usage => {
+          const known = "inputTokens" in usage;
+          return onTrace("status", known ? "Gateway token usage" : "Gateway token usage unknown",
+            { ...usage, usageStatus: known ? "known" : "unknown", usageScope: "request" });
+        } }, onTrace, signal);
+      signal.throwIfAborted();
+      return result;
+    } finally { await mcps.close(); }
+  }
+
   private async invokeAgent(
     runtime: RuntimeProject,
     agent: AgentName,
@@ -3750,7 +3785,7 @@ export class Orchestrator {
       await agentWatchdogTask;
       agentWatchdogTask = undefined;
     };
-    const onTrace: TraceSink = (
+    const traceFor = (agent: AgentName, invocationId: string): TraceSink => (
       traceKind,
       message,
       data
@@ -3817,6 +3852,7 @@ export class Orchestrator {
       });
       return traceQueue;
     };
+    const onTrace = traceFor(agent, invocationId);
     try {
       await this.emit(runtime, {
         type: "invocation.started",
@@ -3965,22 +4001,18 @@ export class Orchestrator {
         state.mainInvocationContext = buildMainInvocationContext(inputState()) as unknown as Record<string, unknown>;
         await this.storage.saveState(state);
       }
-      const inbox = (recoveryMessage ? `来源：ScienceEvolve\n内容：${recoveryMessage}\n\n` : "") + buildInboxMarkdown(
-        inputState(),
-        agent,
-        invocationId,
-        context,
-        skillPaths,
-        autoSkillPaths,
-        projectUserInputs
-      ) + (workflowAuthoringPath
+      const messages = serialWorkflowMessages(inputState(), agent, projectUserInputs);
+      const incomingHandoff = messages.find(message => message.handoff)?.handoff;
+      const renderInbox = (short?: string) => (recoveryMessage ? `来源：ScienceEvolve\n内容：${recoveryMessage}\n\n` : "") +
+        workflowMessagesText(short === undefined ? messages : messages.map(message =>
+          message.handoff ? { ...message, body: short } : message)) + (workflowAuthoringPath
         ? `\n\n## Workflow proposal location\nEdit only ${workflowAuthoringPath} for reconfiguration. The apply_workflow path "workflow.json" is a logical alias for this proposal; do not edit the user's root workflow.json.\n`
         : "");
       const inboxPath = await this.storage.writeInbox(
         state,
         agent,
         invocationId,
-        inbox
+        renderInbox()
       );
       const recoveryInput = recoveryMessage ? {
         executionId: agentExecution.executionId,
@@ -4244,6 +4276,40 @@ export class Orchestrator {
           ? { toolCatalog: buildAgentToolCatalog(allSkills, state.skillDefinitions, state.mcpDefinitions) }
           : {}),
         taskSessionId,
+        ...(incomingHandoff ? { onOversizedHandoff: async (remaining: (inbox: string) => number) => {
+          const source = incomingHandoff;
+          let gateNote = "";
+          if (source.gate) {
+            const gate = await this.collaborationRuntime?.workflowGateJournal?.(state.id).read(source.gate.runId);
+            if (!gate) throw new HarnessRuntimeError("INVOCATION_INPUT_STAGING_FAILED", "交接所关联的 Gate 决策记录不可用。",
+              { gateRunId: source.gate.runId }, { source: "inputs", retryable: false });
+            gateNote = "\n\n" + gateFeedback(gate);
+          }
+          const changeSlot = async (nextKind: AgentKind) => {
+            releaseLease();
+            state.phase = `${agent}:waiting-handoff-slot`;
+            lease = await this.scheduler.acquire(nextKind, state.id, nowIso(), this.allocateQueueOrder(), controller.signal);
+            leaseReleased = false;
+            activityTracker.beginModelWait();
+          };
+          const inbox = await shortenSerialHandoff({ storage: this.storage, state, source, recipient: agent,
+            recipientInvocationId: invocationId, signal: controller.signal, remaining, render: body => renderInbox(body + gateNote),
+            record: async (message, data) => { await this.emit(runtime, { type: "agent.trace", agent: source.agent, message,
+              data: { ...data, invocationId: data.rewriteInvocationId, diagnostic: true, diagnosticKind: "handoff.size" } }); },
+            rewrite: async input => {
+              const authorKind = agentKindForState(state, source.agent);
+              if (authorKind !== kind) await changeSlot(authorKind);
+              state.phase = `${agent}:awaiting-handoff-rewrite`;
+              const result = await this.runHandoffRewrite(state, source.agent, input, traceFor(source.agent, input.invocationId),
+                activity => activityTracker.record(activity), controller.signal);
+              if (authorKind !== kind) await changeSlot(kind);
+              activityTracker.beginModelWait();
+              state.phase = `${agent}:running`;
+              return result;
+            } });
+          controller.signal.throwIfAborted();
+          await this.storage.writeInbox(state, agent, invocationId, inbox);
+        } } : {}),
         onNativeUserInput: async (event, session) => {
           if (!recoveryMessage || !recoveryInput || event.kind !== "user.message" || event.invocationId !== invocationId ||
             typeof event.message !== "string" || !event.message.includes(recoveryMessage) ||
@@ -7032,7 +7098,7 @@ export class Orchestrator {
         runtime.state.activeInvocationId === invocationId &&
         runtime.state.currentAgent === agent;
       if (!activeInvocation) return;
-      if (runtime.state.phase === `${agent}:awaiting-experiment-result`) {
+      if (runtime.state.phase === `${agent}:awaiting-experiment-result` || runtime.state.phase === `${agent}:waiting-handoff-slot`) {
         await tracker.waitForChange(modelIdleWindowMs, signal);
         continue;
       }

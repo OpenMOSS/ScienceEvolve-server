@@ -58,6 +58,10 @@ export function compileWorkflowPrompt(
   policy: InvocationPolicy,
   options: { inlineInbox?: string; recoveryNote?: string } = {}
 ): string {
+  if (request.handoffRewrite) {
+    if (!options.inlineInbox?.trim()) throw new Error("Missing original-author handoff rewrite request");
+    return options.inlineInbox;
+  }
   return withGlobalSystemPrompt(workflowPrompt(request, inputs, policy, options));
 }
 

@@ -16,7 +16,7 @@ import { prepareWorkflowContext } from "../workflow-context.js";
 import { publishAgentContextIndex } from "../agent-context-index.js";
 import type { AgentContextSource, AgentContextIndex } from "../agent-context-index.js";
 import { ContextIndexOrganizer, type ContextOrganizer } from "../context-index-organizer.js";
-import { agentContextWindow, fitContextInjection, contextReplacements } from "../context-injection-budget.js";
+import { agentContextWindow, fitContextInjection, contextReplacements, injectionBudget, injectionTarget } from "../context-injection-budget.js";
 import { collaborationSessionKey } from "../internal/shared/collaboration-session-key.js";
 import type {
   AgentActivitySignal,
@@ -301,6 +301,8 @@ function adapterVisibleRequest(
   route?: AdapterModelRoute
 ): HarnessAdapterRequest {
   const adapterSafeRequest = { ...request };
+  delete adapterSafeRequest.onOversizedHandoff;
+  delete adapterSafeRequest.handoffRewrite;
   delete adapterSafeRequest.gatewayModelFetch;
   // Management source catalogs/configuration are consumed by the server's
   // context compiler. Native adapters receive only their Agent and staged views.
@@ -2180,6 +2182,7 @@ export class HarnessRuntimeFacade implements AgentRunner, AdapterSmokeProbeRunne
     if (request.worktreeClosing !== undefined || request.control?.worktreeClosing !== undefined) {
       throw new HarnessRuntimeError("HARNESS_CONTRACT_VIOLATION", "Worktree closing must use its retained resident lifecycle");
     }
+    if (request.handoffRewrite) return this.runOnce(request, onTrace, signal);
     const binding = await this.openSiiBinding(request, signal);
     if (!binding) return this.runOnce(request, onTrace, signal);
     const priorPublish = request.onDurableSessionStarted;
@@ -2333,8 +2336,11 @@ export class HarnessRuntimeFacade implements AgentRunner, AdapterSmokeProbeRunne
     }
     const promptRequest = request.terminalControlRepair && !preparedSession.resumed ? { ...request, resumeThreadId: undefined } : request;
     const shortMainCorrection = request.kind === "main" && Boolean(request.terminalControlRepair) && preparedSession.resumed;
-    const prompt = fitContextInjection(compileWorkflowPrompt(promptRequest, inputs, policy, {
-      inlineInbox,
+    if (request.handoffRewrite && (!preparedSession.resumed || !preparedSession.session.durable)) {
+      throw new HarnessRuntimeError("SESSION_RESUME_FAILED", "交接简写需要原作者已确认的任务会话。", {}, { retryable: false });
+    }
+    const compileInbox = (content: string) => compileWorkflowPrompt(promptRequest, inputs, policy, {
+      inlineInbox: content,
       ...(preparedSession.replaced
         ? {
             recoveryNote: sessionRecoveryNote(
@@ -2343,7 +2349,24 @@ export class HarnessRuntimeFacade implements AgentRunner, AdapterSmokeProbeRunne
             )
           }
         : {})
-    }), agentContextWindow(config), [], policy.constraintPrompt).prompt;
+    });
+    const contextWindow = agentContextWindow(config);
+    let compiled = compileInbox(inlineInbox);
+    const admitHandoff = async (prefix = "") => {
+      if (!request.onOversizedHandoff || shortMainCorrection) return;
+      const remaining = (prompt: string) => injectionTarget(contextWindow) -
+        injectionBudget(prefix + prompt, contextWindow, policy.constraintPrompt).estimatedTokens;
+      if (remaining(compiled) >= 0) return;
+      await request.onOversizedHandoff(content => remaining(compileInbox(content)));
+      const restaged = await prepareInvocationInputs(request, this.options.resolveProjectWorkspace);
+      inputs = { ...inputs, inboxPath: restaged.inboxPath, inboxSha256: restaged.inboxSha256 };
+      inlineInbox = await fs.readFile(inputs.inboxPath, "utf8");
+      compiled = compileInbox(inlineInbox);
+      if (remaining(compiled) < 0) throw new HarnessRuntimeError("CONTEXT_INJECTION_LIMIT_EXCEEDED",
+        "简写后的交接仍超出接收方输入预算，已停止交付。", {}, { source: "inputs", retryable: false });
+    };
+    await admitHandoff();
+    const prompt = fitContextInjection(compiled, contextWindow, [], policy.constraintPrompt).prompt;
     if (preparedSession.resumeFailure) {
       await onTrace("status", "Session resume failed; created a replacement in the same Harness", {
         diagnostic: true,
@@ -2401,6 +2424,10 @@ export class HarnessRuntimeFacade implements AgentRunner, AdapterSmokeProbeRunne
       }
       if (typeof workflowSupplement !== "string") throw new HarnessRuntimeError("HARNESS_CONTRACT_VIOLATION", "Workflow input supplement must be text");
       signal.throwIfAborted();
+      if (workflowSupplement && prompt === compiled) {
+        await admitHandoff(workflowSupplement + "\n\n");
+        return `${workflowSupplement}\n\n${compiled}`;
+      }
       return workflowSupplement ? `${workflowSupplement}\n\n${prompt}` : prompt;
     } : undefined;
     const publishedDurableSessions = new Map<string, {
@@ -2624,7 +2651,7 @@ export class HarnessRuntimeFacade implements AgentRunner, AdapterSmokeProbeRunne
           break;
         } catch (error) {
           await eventIngress.drain(false);
-          if (signal.aborted) throw error;
+          if (signal.aborted || request.handoffRewrite) throw error;
           const emptyHandoff = error instanceof HarnessRuntimeError && error.code === "HARNESS_CONTRACT_VIOLATION" &&
             (error.details.reason === "missing-natural-language-handoff" || error.details.reason === "handoff is empty");
           // A continuation requires the native identity confirmed by this adapter attempt.

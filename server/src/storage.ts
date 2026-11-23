@@ -1430,6 +1430,10 @@ ${rolePrompts ? `## Role prompts\n\n${rolePrompts}\n` : ""}
   }
 
   async readHandoff(projectId: string, invocationId: string, expectedAgent?: AgentName): Promise<string> {
+    return fs.readFile(await this.savedHandoffPath(projectId, invocationId, expectedAgent), "utf8");
+  }
+
+  async savedHandoffPath(projectId: string, invocationId: string, expectedAgent?: AgentName): Promise<string> {
     this.assertInvocationId(invocationId);
     const root = await fs.realpath(this.projectDir(projectId));
     const directory = await fs.realpath(path.join(root, "messages"));
@@ -1441,7 +1445,7 @@ ${rolePrompts ? `## Role prompts\n\n${rolePrompts}\n` : ""}
     if (files.length !== 1) throw new Error(`Saved handoff not found or ambiguous: ${projectId}/${expectedAgent ?? "*"}/${invocationId}`);
     const file = await fs.realpath(path.join(directory, files[0]));
     this.assertDescendant(directory, file, "handoff");
-    return fs.readFile(file, "utf8");
+    return file;
   }
 
   /**

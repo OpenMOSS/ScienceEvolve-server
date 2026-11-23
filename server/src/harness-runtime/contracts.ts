@@ -193,6 +193,8 @@ export interface HarnessAdapterProject {
 export type HarnessAdapterRequest = Omit<
   AgentRunRequest,
   | "project"
+  | "onOversizedHandoff"
+  | "handoffRewrite"
   | "contextBackgrounds"
   | "additionalContextIndexes"
   | "gatewayModelFetch"

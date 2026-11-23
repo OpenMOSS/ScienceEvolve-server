@@ -240,6 +240,93 @@ describe("retained serial task recovery", () => {
       activeAgentExecution: { id: taskId, terminalControlRecovery: { attempts: 1 } } });
   });
 
+  it.each(["fits", "receiver restarts", "still oversized", "wrong session", "no room"] as const)("returns an oversized handoff to its original task once (%s)", async outcome => {
+    const body = "推导与负结果。".repeat(6000);
+    const brief = "已验证主要结论。证据见 results/check.md。需决定是否扩大样本。";
+    let authorTask = "", originalId = "", revisionId = "", authorRewrites = 0, mainReceived = 0;
+    const f = await fixture(async request => {
+      if (request.agent === "worker" && !request.handoffRewrite) {
+        originalId = request.invocationId; authorTask = request.taskSessionId!;
+        return { handoff: body, threadId: "original-worker" };
+      }
+      if (request.handoffRewrite) {
+        authorRewrites++;
+        revisionId = request.invocationId;
+        expect(request.agent).toBe("worker"); expect(request.taskSessionId).toBe(authorTask);
+        expect(request.resumeThreadId).toBe("original-worker");
+        expect(request.control).toBeUndefined();
+        const prompt = await actualPrompt(request);
+        expect(prompt).toContain(originalId); expect(prompt).toContain("请直接回复短版"); expect(prompt).not.toContain(body);
+        return { handoff: outcome === "still oversized" ? body : brief,
+          threadId: outcome === "wrong session" ? "another-session" : "original-worker" };
+      }
+      await request.onOversizedHandoff!(inbox => (outcome === "no room" ? 0 : 10_000) - Buffer.byteLength(inbox));
+      const delivery = await fs.readFile(request.inboxPath, "utf8");
+      expect(delivery).toContain(brief); expect(delivery).toContain(originalId); expect(delivery).not.toContain(body);
+      mainReceived++;
+      if (outcome === "receiver restarts" && mainReceived === 1)
+        throw new HarnessRuntimeError("SESSION_RESUME_FAILED", "Receiver interrupted after staging", {}, { retryable: false });
+      return result(request, { tool: "complete_project", rationale: "Verified the evidence." });
+    });
+    const project = await f.runtime.createProject(input());
+    await waitUntilIdleOrCalls(f.runtime, project.id, f.calls, 4);
+    const state = await f.runtime.getProject(project.id);
+    expect(state.status).toBe(outcome === "fits" ? "completed" : "interrupted");
+    expect(mainReceived).toBe(outcome === "fits" || outcome === "receiver restarts" ? 1 : 0);
+    expect(state.executionCounts?.worker).toBe(1);
+    expect(await f.storage.readHandoff(project.id, originalId, "worker")).toContain(body);
+    const requestFile = path.join(f.storage.projectDir(project.id), "runtime", originalId, "handoff-rewrite-request.md");
+    if (outcome === "no room") {
+      expect(authorRewrites).toBe(0); expect(state.lastError).toContain("其他必需输入");
+      await expect(fs.stat(requestFile)).rejects.toMatchObject({ code: "ENOENT" });
+      return;
+    }
+    expect(authorRewrites).toBe(1);
+    expect(await fs.readFile(requestFile, "utf8")).toContain(revisionId);
+    const events = await f.storage.readEvents(project.id);
+    expect(events.filter(e => e.data?.handoffRewrite === "requested")).toHaveLength(1);
+    if (outcome === "wrong session") {
+      expect(state.lastError).toContain("未收到原会话");
+    } else {
+      const archivedShort = await f.storage.readHandoff(project.id, revisionId, "worker");
+      expect(archivedShort.split("\n\n完整交接原文")[0]).toBe(outcome === "still oversized" ? body : brief);
+      expect(archivedShort).toContain(await f.storage.savedHandoffPath(project.id, originalId, "worker"));
+    }
+    if (outcome !== "fits") {
+      await f.runtime.shutdown();
+      const restarted = await f.restart();
+      await restarted.runtime.resume(project.id);
+      await waitUntilIdleOrCalls(restarted.runtime, project.id, f.calls, 5);
+      expect((await restarted.runtime.getProject(project.id)).status).toBe(outcome === "receiver restarts" ? "completed" : "interrupted");
+      expect(authorRewrites).toBe(1); expect(mainReceived).toBe(outcome === "receiver restarts" ? 2 : 0);
+    }
+  });
+
+  it("delivers an author's short version across a direct Worker-to-Worker route", async () => {
+    const original = "Working notes ".repeat(12_000);
+    const short = "Next action: inspect results/verification.md.";
+    const f = await fixture(async request => {
+      if (request.agent === "worker") return { handoff: request.handoffRewrite ? short : original, threadId: "original-worker" };
+      if (request.agent === "successor") {
+        await request.onOversizedHandoff!(inbox => 2_000 - Buffer.byteLength(inbox));
+        const received = await fs.readFile(request.inboxPath, "utf8");
+        expect(received).toContain(`来源：worker\n内容：${short}`);
+        expect(received).not.toContain(original);
+        return { handoff: "Verified the cited evidence.", threadId: "original-successor" };
+      }
+      return result(request, { tool: "complete_project", rationale: "Verified the successor's evidence." });
+    });
+    const config = input();
+    config.orchestration.agents.push({ name: "successor", template: "general" });
+    Object.assign(config.orchestration.routes, {
+      worker: [{ target: "successor", kind: "strong" }], successor: [{ target: "main", kind: "strong" }]
+    });
+    const project = await f.runtime.createProject(config);
+    await waitUntilIdleOrCalls(f.runtime, project.id, f.calls, 5);
+    expect((await f.runtime.getProject(project.id)).status).toBe("completed");
+    expect(f.calls.filter(call => call.handoffRewrite).map(call => call.agent)).toEqual(["worker"]);
+  });
+
   it("rehydrates a legacy overwritten Main source from its exact saved handoff, not a summary or a new assignment", async () => {
     let resume = false;
     const sourceBody = "Exact source evidence that must survive a historical overwritten latestHandoff.";
