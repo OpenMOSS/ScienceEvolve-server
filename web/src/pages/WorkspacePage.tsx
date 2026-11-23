@@ -1,4 +1,5 @@
 import { MainAssistancePanel } from "../components/MainAssistancePanel";
+import { AgentMarkdown } from "../components/AgentMarkdown";
 import { WorkflowGateRuns } from "../components/workflow-canvas/WorkflowGateRuns";
 import { SearchTreePanel } from "../components/SearchTree";
 import { artifactRelativeResourceUrl } from "../artifact-html";
@@ -327,6 +328,10 @@ function artifactPreviewKind(
     mediaType.includes("yaml")
   ) return "text";
   return "download";
+}
+
+export function artifactNeedsContent(artifact: Artifact) {
+  return ["markdown", "json", "csv", "html", "text"].includes(artifactPreviewKind(artifact));
 }
 
 function displayItemArtifact(item: DisplayItem): Artifact {
@@ -1768,11 +1773,12 @@ export function AgentModelEditor({
   );
 }
 
-function ArtifactViewer({
+export function ArtifactViewer({
   projectId,
   artifact,
   loading,
   error,
+  fragment = "",
   onClose,
   onExpand,
   expanded = false,
@@ -1782,6 +1788,7 @@ function ArtifactViewer({
   artifact?: Artifact | ArtifactContent;
   loading: boolean;
   error: string;
+  fragment?: string;
   onClose?: () => void;
   onExpand?: () => void;
   expanded?: boolean;
@@ -1830,7 +1837,7 @@ function ArtifactViewer({
     previewKind === "csv" ||
     previewKind === "text";
   const hasContent = "content" in artifact;
-  const resourceUrl = getArtifactViewUrl(projectId, artifact);
+  const resourceUrl = getArtifactViewUrl(projectId, artifact) + fragment;
   const formattedContent =
     hasContent && previewKind === "json"
       ? (() => {
@@ -1916,7 +1923,7 @@ function ArtifactViewer({
         ) : previewKind === "pdf" ? (
           <iframe title={artifact.name} src={resourceUrl} className="artifact-media-frame" />
         ) : previewKind === "html" ? (
-          <iframe title={artifact.name} src={hasContent ? getArtifactHtmlPreviewUrl(projectId, artifact) : undefined} className="artifact-media-frame" />
+          <iframe title={artifact.name} src={hasContent ? getArtifactHtmlPreviewUrl(projectId, artifact) + fragment : undefined} className="artifact-media-frame" />
         ) : previewKind === "audio" ? (
           <div className="artifact-media-preview"><audio controls src={resourceUrl} /></div>
         ) : previewKind === "video" ? (
@@ -2034,11 +2041,7 @@ function ArtifactsView({
       anchor.click();
       return;
     }
-    if (artifactPreviewKind(artifact) !== "markdown" &&
-        artifactPreviewKind(artifact) !== "json" &&
-        artifactPreviewKind(artifact) !== "csv" &&
-        artifactPreviewKind(artifact) !== "html" &&
-        artifactPreviewKind(artifact) !== "text") {
+    if (!artifactNeedsContent(artifact)) {
       setContentError("");
       setSelected(artifact);
       return;
@@ -2192,7 +2195,7 @@ function ArtifactsView({
 
 const MAX_ARTIFACT_PREVIEW_BYTES = 5 * 1024 * 1024;
 
-function isPreviewableArtifact(artifact: Artifact): boolean {
+export function isPreviewableArtifact(artifact: Artifact): boolean {
   if (
     artifact.size !== undefined &&
     artifact.size > MAX_ARTIFACT_PREVIEW_BYTES
@@ -2462,15 +2465,7 @@ export function FinalResultsView({
               {expandedSections.report && (
                 <div className="final-result-section-body final-result-report-body">
                   <div className="final-result-markdown markdown-body">
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm, remarkMath]}
-                      rehypePlugins={[rehypeSanitize, rehypeKatex]}
-                      components={{
-                        a: ({ children, ...props }) => <a {...props} target="_blank" rel="noreferrer">{children}</a>
-                      }}
-                    >
-                      {handoff.markdown}
-                    </ReactMarkdown>
+                    <AgentMarkdown projectId={projectId}>{handoff.markdown}</AgentMarkdown>
                   </div>
                 </div>
               )}
@@ -2630,9 +2625,7 @@ export function ReviewCard({
         <details className="review-handoff-details">
           <summary>查看完整交接</summary>
           <div className="review-natural-language">
-            <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeSanitize, rehypeKatex]}>
-              {handoff.markdown}
-            </ReactMarkdown>
+            <AgentMarkdown projectId={project?.id}>{handoff.markdown}</AgentMarkdown>
           </div>
         </details>
       </div>

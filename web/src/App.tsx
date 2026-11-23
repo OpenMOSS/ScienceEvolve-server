@@ -24,6 +24,7 @@ const WorkspacePage = lazy(() =>
     default: module.WorkspacePage
   }))
 );
+const ProjectFilePage = lazy(() => import("./pages/ProjectFilePage").then(module => ({ default: module.ProjectFilePage })));
 const GatewayManagementPage = lazy(() =>
   import("./pages/GatewayManagementPage").then((module) => ({
     default: module.GatewayManagementPage
@@ -46,9 +47,18 @@ type Route =
   | { name: "github-accounts" }
   | { name: "global-settings" }
   | { name: "new"; savedTaskId?: string }
+  | { name: "project-file"; projectId: string; path: string; fragment: string }
   | { name: "workspace"; projectId: string };
 
 function routeFromHash(): Route {
+  const file = window.location.hash.match(/^#\/projects\/([^/]+)\/files\/([^#?]+)(#.*)?$/);
+  if (file) {
+    try {
+      return { name: "project-file", projectId: decodeURIComponent(file[1]), path: decodeURIComponent(file[2]), fragment: file[3] ?? "" };
+    } catch {
+      return { name: "projects" };
+    }
+  }
   const hash = (window.location.hash.replace(/^#/, "") || "/projects").split("?", 1)[0]!;
   if (hash === "/new") return { name: "new" };
   if (hash === "/gateways") return { name: "gateways" };
@@ -305,6 +315,10 @@ function AppContent() {
       : undefined;
   const preserveProjectsForGitHub = route.name === "github-accounts" &&
     githubReturnRouteRef.current.name === "projects";
+
+  if (route.name === "project-file") return <Suspense fallback={<PageLoader label="正在打开项目文件…" />}>
+    <ProjectFilePage key={JSON.stringify([route.projectId, route.path])} projectId={route.projectId} path={route.path} fragment={route.fragment} />
+  </Suspense>;
 
   return (
     <ProjectExplainerAssistantProvider target={{ ...(route.name === "workspace" ? { projectId: route.projectId } : {}),

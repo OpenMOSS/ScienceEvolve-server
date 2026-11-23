@@ -519,6 +519,27 @@
   min-height: 0;
 }
 
+.project-file-page {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--surface);
+}
+
+.project-file-page > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.project-file-page select { max-width: 100%; }
+.project-file-page label { min-width: 0; }
+.project-file-page .artifact-viewer { flex: 1; }
+.project-file-page .artifact-document { max-height: none; }
+
 .main-assistance-panel {
   flex: none;
   padding: 10px 12px;

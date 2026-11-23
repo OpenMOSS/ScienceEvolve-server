@@ -14,6 +14,16 @@ function entry(kind: string, message: string, tool?: object) {
 }
 
 describe("visible research output cards", () => {
+  it.each(["assistant.delta", "assistant.message", "reasoning.summary"])("opens %s file references within the project", kind => {
+    const text = "[Saved tests](src/signatures/recovery_evaluator_v1/tests.txt) [PDF](./paper/my%20paper.pdf#page=2) [DOI](https://doi.org/10.123/example) [outside](../outside.txt)";
+    render(<AgentActivityCard projectId="p" projectCycle={1} entry={entry(kind, text)} />);
+    if (kind === "reasoning.summary") fireEvent.click(screen.getByText("阅读摘要"));
+    expect(screen.getByRole("link", { name: "Saved tests" })).toHaveAttribute("href", "#/projects/p/files/src/signatures/recovery_evaluator_v1/tests.txt");
+    expect(screen.getByRole("link", { name: "PDF" })).toHaveAttribute("href", "#/projects/p/files/paper/my%20paper.pdf#page=2");
+    expect(screen.getByRole("link", { name: "DOI" })).toHaveAttribute("href", "https://doi.org/10.123/example");
+    expect(screen.getByText("outside")).not.toHaveAttribute("href");
+  });
+
   it("follows streaming text inside the card until the reader scrolls up", () => {
     const view = render(<AgentActivityCard entry={entry("assistant.delta", "First")} projectCycle={1} />);
     const output = screen.getByRole("region", { name: "Agent 正在输出的正文" });

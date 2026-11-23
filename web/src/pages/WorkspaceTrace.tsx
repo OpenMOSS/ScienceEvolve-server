@@ -27,11 +27,7 @@ import {
   useRef,
   useState
 } from "react";
-import ReactMarkdown from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import rehypeSanitize from "rehype-sanitize";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
+import { AgentMarkdown } from "../components/AgentMarkdown";
 import {
   Activity,
   AlertTriangle,
@@ -300,7 +296,7 @@ export const AgentActivityCard = memo(function AgentActivityCard({
             {entry.contentKind === "summary" ? (
               <details className="agent-visible-summary">
                 <summary>阅读摘要</summary>
-                <div className="agent-message-markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeSanitize, rehypeKatex]}>{normalizeMarkdownMath(thought)}</ReactMarkdown></div>
+                <div className="agent-message-markdown"><AgentMarkdown projectId={projectId}>{normalizeMarkdownMath(thought)}</AgentMarkdown></div>
               </details>
             ) : (
               <div
@@ -313,12 +309,7 @@ export const AgentActivityCard = memo(function AgentActivityCard({
                   followOutput.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop <= 8;
                 } : undefined}
               >
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm, remarkMath]}
-                  rehypePlugins={[rehypeSanitize, rehypeKatex]}
-                >
-                  {normalizeMarkdownMath(thought)}
-                </ReactMarkdown>
+                <AgentMarkdown projectId={projectId}>{normalizeMarkdownMath(thought)}</AgentMarkdown>
               </div>
             )}
             {canonical?.messageTruncated && (
