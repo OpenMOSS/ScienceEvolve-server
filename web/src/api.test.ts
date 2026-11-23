@@ -28,6 +28,7 @@ import {
   addProjectUserInput,
   archiveProjects,
   cancelProjectExplainer,
+  checkArtifactView,
   createProject,
   uploadProjectInputFile,
   removeProjectInputFile,
@@ -1258,6 +1259,15 @@ describe("frontend API contract", () => {
         headers: { Accept: "text/plain, application/json" }
       })
     );
+  });
+
+  it("checks a published media response without downloading its body and preserves a conflict", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const signal = new AbortController().signal;
+    await expect(checkArtifactView("p", { agent: "main", path: "paper/main.pdf", name: "main.pdf", kind: "text" }, signal))
+      .rejects.toMatchObject({ status: 409 });
+    expect(fetchMock).toHaveBeenCalledWith("./api/projects/p/artifacts/content/agent/main/live/paper/main.pdf", { method: "HEAD", signal });
   });
 
   it("uses explicit workspace sources for live project files and keeps all source variants", async () => {

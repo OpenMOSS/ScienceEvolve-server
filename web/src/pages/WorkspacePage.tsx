@@ -1,5 +1,5 @@
 import { MainAssistancePanel } from "../components/MainAssistancePanel";
-import { AgentMarkdown } from "../components/AgentMarkdown";
+import { AgentMarkdown, projectFileHref } from "../components/AgentMarkdown";
 import { WorkflowGateRuns } from "../components/workflow-canvas/WorkflowGateRuns";
 import { SearchTreePanel } from "../components/SearchTree";
 import { artifactRelativeResourceUrl } from "../artifact-html";
@@ -79,7 +79,9 @@ import {
   X
 } from "lucide-react";
 import {
+  ApiError,
   addProjectUserInput,
+  checkArtifactView,
   createUserSkill,
   getArtifact,
   getDisplayedFile,
@@ -2227,7 +2229,9 @@ export function FinalResultsView({
   );
   const [selectedArtifact, setSelectedArtifact] = useState<Artifact | ArtifactContent>();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [fileError, setFileError] = useState<Error>();
+  const publishedInWorkspace = !project.git?.enabled && !!selectedItem && !selectedItem.commitSha &&
+    !!project.artifacts?.some(file => file.agent === selectedItem.agent && file.path === selectedItem.path);
   const [readingExpanded, setReadingExpanded] = useState(false);
   const readerRef = useRef<HTMLDivElement>(null);
   const readingSourceRef = useRef<string>();
@@ -2364,32 +2368,33 @@ export function FinalResultsView({
   ]);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     setLoading(false);
     setSelectedArtifact(undefined);
-    setError("");
+    setFileError(undefined);
     if (!selectedItem) return;
     const artifact = displayItemArtifact(selectedItem);
-    const previewKind = artifactPreviewKind(artifact);
-    if (!["markdown", "json", "csv", "html", "text"].includes(previewKind)) {
+    const readContent = artifactNeedsContent(artifact);
+    if (!readContent && !publishedInWorkspace) {
       setSelectedArtifact(artifact);
       return;
     }
     setLoading(true);
-    void Promise.resolve(getDisplayedFile(projectId, selectedItem))
+    // Native PDF and media viewers cannot surface the publication's HTTP status to React.
+    const read = readContent ? getDisplayedFile(projectId, selectedItem)
+      : checkArtifactView(projectId, artifact, controller.signal).then(() => artifact);
+    void read
       .then((content) => {
-        if (active) setSelectedArtifact({ ...artifact, ...content });
+        if (!controller.signal.aborted) setSelectedArtifact({ ...artifact, ...content });
       })
       .catch((reason) => {
-        if (active) setError(reason instanceof Error ? reason.message : "结果文件读取失败");
+        if (!controller.signal.aborted) setFileError(reason instanceof Error ? reason : new Error("结果文件读取失败"));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [projectId, selectedItem]);
+    return () => controller.abort();
+  }, [projectId, selectedItem, publishedInWorkspace]);
 
   const lastCompletedNode = usesCollaborationScheduler(project) && project.status === "completed"
     ? (project.nodeRuns ?? []).filter(node => node.status === "completed" && Number.isFinite(Date.parse(node.completedAt ?? "")))
@@ -2519,14 +2524,18 @@ export function FinalResultsView({
                       </button>
                     ))}
                   </div>
-                  <ArtifactViewer
+                  {fileError instanceof ApiError && fileError.status === 409 && publishedInWorkspace && selectedItem ? <ErrorPanel
+                    title="已发布版本校验失败"
+                    message={`${selectedItem.path} 的当前文件未通过发布校验。要把当前版本作为正式成果，请让 Agent 重新发布。`}
+                    action={<a href={projectFileHref(projectId, selectedItem.path)} target="_blank" rel="noreferrer">查看当前工作区文件</a>}
+                  /> : <ArtifactViewer
                     projectId={projectId}
                     artifact={selectedArtifact}
                     loading={loading}
-                    error={error}
+                    error={fileError?.message ?? ""}
                     onExpand={toggleReading}
                     expanded={readingExpanded}
-                  />
+                  />}
                 </div>
               )}
             </section>

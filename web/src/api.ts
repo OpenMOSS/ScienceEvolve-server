@@ -2408,6 +2408,11 @@ export function getArtifactViewUrl(
   return getArtifactResourceUrl(projectId, artifact, false);
 }
 
+export async function checkArtifactView(projectId: string, artifact: Artifact, signal: AbortSignal) {
+  const response = await fetch(getArtifactViewUrl(projectId, artifact), { method: "HEAD", signal });
+  if (!response.ok) throw new ApiError(`文件读取失败（HTTP ${response.status}）`, response.status);
+}
+
 export function getArtifactHtmlPreviewUrl(projectId: string, artifact: Artifact): string {
   return getArtifactResourceUrl(projectId, artifact, false, true);
 }

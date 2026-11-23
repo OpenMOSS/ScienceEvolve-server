@@ -2,12 +2,14 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FinalResultsView } from "./WorkspacePage";
-import { getDisplayedFile, getArtifactViewUrl } from "../api";
+import { ApiError, checkArtifactView, getDisplayedFile, getArtifactViewUrl } from "../api";
 import type { Project } from "../types";
 import "../styles.css";
 import { normalizeProject } from "../lib";
 
-vi.mock("../api", () => ({
+vi.mock("../api", async original => ({
+  ...await original<typeof import("../api")>(),
+  checkArtifactView: vi.fn(),
   getDisplayedFile: vi.fn(),
   getArtifactDownloadUrl: vi.fn(() => "./download"),
   getArtifactHtmlPreviewUrl: vi.fn(() => "./report-preview"),
@@ -47,8 +49,48 @@ const baseProject = {
 
 describe("FinalResultsView", () => {
   beforeEach(() => {
+    vi.mocked(checkArtifactView).mockReset();
     vi.mocked(getDisplayedFile).mockReset();
     vi.mocked(getArtifactViewUrl).mockReset().mockReturnValue("./view");
+  });
+
+  it.each(["pdf", "tex"])("explains a publication conflict for %s and opens the working copy only by explicit link", async extension => {
+    const path = `paper/main.${extension}`;
+    const item = { agent: "analyst", path, title: "Paper" };
+    const project = normalizeProject({ ...baseProject, git: { enabled: false }, display: { primary: item, items: [] },
+      artifacts: [{ ...item, id: "published-paper", sha256: "b".repeat(64) }] });
+    const conflict = new ApiError("Published artifact changed after publication and must be republished", 409);
+    vi.mocked(checkArtifactView).mockRejectedValue(conflict);
+    vi.mocked(getDisplayedFile).mockRejectedValue(conflict);
+    render(<FinalResultsView projectId={project.id} project={project} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("已发布版本校验失败");
+    expect(alert).toHaveTextContent(path);
+    expect(within(alert).getByRole("link", { name: "查看当前工作区文件" })).toHaveAttribute("href", `#/projects/prj_results/files/${path}`);
+    expect(screen.queryByTitle("Paper")).not.toBeInTheDocument();
+    expect(checkArtifactView).toHaveBeenCalledTimes(extension === "pdf" ? 1 : 0);
+    expect(getDisplayedFile).toHaveBeenCalledTimes(extension === "tex" ? 1 : 0);
+  });
+
+  it("renders a PDF that still passes its publication check", async () => {
+    const item = { agent: "analyst", path: "paper/main.pdf", title: "Paper" };
+    const project = normalizeProject({ ...baseProject, display: { primary: item, items: [] }, artifacts: [{ ...item, id: "published-paper" }] });
+    vi.mocked(checkArtifactView).mockResolvedValue();
+    render(<FinalResultsView projectId={project.id} project={project} />);
+    expect(await screen.findByTitle("Paper")).toHaveAttribute("src", "./view");
+    expect(getDisplayedFile).not.toHaveBeenCalled();
+    expect(screen.queryByRole("link", { name: "查看当前工作区文件" })).not.toBeInTheDocument();
+  });
+
+  it("retains the selected Git commit when its publication cannot be verified", async () => {
+    const item = { agent: "analyst", path: "report.md", title: "Paper", artifactId: "report", commitSha: "a".repeat(40) };
+    const project = normalizeProject({ ...baseProject, git: { enabled: true }, display: { primary: item, items: [] },
+      artifacts: [{ ...item, id: item.artifactId, gitSource: { commitSha: item.commitSha } }] });
+    vi.mocked(getDisplayedFile).mockRejectedValue(new ApiError("Publication conflict", 409));
+    render(<FinalResultsView projectId={project.id} project={project} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Publication conflict");
+    expect(screen.queryByRole("link", { name: "查看当前工作区文件" })).not.toBeInTheDocument();
+    expect(getDisplayedFile).toHaveBeenCalledExactlyOnceWith(project.id, item);
   });
 
   it("enlarges the existing HTML reader without reloading and restores focus and inline reading on Escape", async () => {
@@ -320,6 +362,7 @@ describe("FinalResultsView", () => {
 
   it("keeps result sections expanded by default and lets each section collapse", async () => {
     const user = userEvent.setup();
+    vi.mocked(getDisplayedFile).mockResolvedValue({ name: "报告", path: "report.md", kind: "markdown", content: "# 报告" });
     render(
       <FinalResultsView
         projectId="prj_results"
@@ -354,6 +397,7 @@ describe("FinalResultsView", () => {
   });
 
   it("keeps all result sections in the outer scroll flow", () => {
+    vi.mocked(getDisplayedFile).mockResolvedValue({ name: "报告", path: "report.md", kind: "markdown", content: "# 报告" });
     const { container } = render(
       <FinalResultsView
         projectId="prj_results"
