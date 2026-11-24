@@ -8602,17 +8602,9 @@ summary.agent-tool-preview:focus-visible {
   line-height: 1.5;
 }
 
-.workspace-loading,
 .workspace-fatal {
   min-height: 100vh;
   padding: 20px;
-}
-
-.workspace-loading > .page-loader {
-  min-height: calc(100vh - 80px);
-}
-
-.workspace-fatal {
   width: min(720px, calc(100% - 32px));
   margin: 0 auto;
 }

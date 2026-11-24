@@ -519,16 +519,32 @@
   min-height: 0;
 }
 
-.workspace-preview-roster {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow-wrap: anywhere;
+.workspace-loading-state,
+.workspace-loading-line {
+  display: block;
+  height: 0.55em;
+  border-radius: var(--radius-sm);
+  background: var(--line);
 }
 
-.workspace-preview-snapshot {
-  flex: none;
-  margin: 12px;
+.workspace-loading-state {
+  align-self: center;
+  width: 3em;
+  font-size: 11px;
+}
+
+.workspace-loading-line {
+  width: 65%;
+  margin-block: 0.45em;
+}
+
+.workspace-canvas-loading {
+  display: grid;
+  place-items: center;
+}
+
+.workspace-canvas-loading > .page-loader {
+  min-height: 0;
 }
 
 .project-file-page {
@@ -834,9 +850,21 @@
 }
 
 @media (max-width: 720px) {
-  .workspace-page .workspace-center-trace,
+  .workspace-page .workspace-center-trace {
+    flex: none;
+    height: clamp(320px, 60svh, 620px);
+    min-height: 0;
+  }
+
   .workspace-page .workspace-center-trace .trace-scroll {
     min-height: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  .workspace-progress-primary .overall-progress-copy strong {
+    line-height: 1.5;
+    min-height: 2lh;
   }
 }
 

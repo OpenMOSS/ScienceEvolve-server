@@ -16,6 +16,7 @@ import {
 import { currentScopedGroupRun, scopedGroupDisplayState, scopedNodeDisplayState, scopedRosterMembers } from "../scoped-runtime";
 import { readCachedProjectList, cacheProjectDetail } from "../project-list-cache";
 import { applyLiveRuntimeSnapshot, mergeProjectSnapshot } from "../project-runtime";
+import { RosterPanel, WorkspaceHeader, WorkspacePanels, type CenterTab } from "../components/WorkspaceLayout";
 import { createProjectRefreshScheduler } from "../project-refresh";
 import { acceptedGitHandoff, projectResultSelection } from "../project-results";
 import { resolvePerformanceMetrics, useProjectPerformance } from "../project-performance";
@@ -38,19 +39,16 @@ import remarkMath from "remark-math";
 import {
   Activity,
   AlertTriangle,
-  ArrowLeft,
   Bot,
   BrainCircuit,
   Check,
   CheckCircle2,
   ChevronRight,
-  CircleStop,
   Clipboard,
   Clock3,
   CloudOff,
   Code2,
   Coins,
-  Cpu,
   Download,
   Eye,
   FileCode2,
@@ -59,15 +57,12 @@ import {
   Folder,
   FolderOpen,
   Gauge,
-  GitBranch,
   Globe2,
   LoaderCircle,
   Inbox,
   Layers3,
   ListChecks,
-  Menu,
   MessageSquareText,
-  Pause,
   Play,
   Plus,
   RefreshCw,
@@ -107,14 +102,12 @@ import {
   ErrorPanel,
   OverallProgressBar,
   PageLoader,
-  WorkspaceLoader,
   StatusBadge
 } from "../components/Common";
 import { ProjectInteractionComposer } from "../components/ProjectInteractionComposer";
 import { AgentCallGraph } from "../components/AgentCallGraph";
-import { ScionTabs } from "../components/ScionTabs";
 import { ProjectStopDialog } from "../components/ProjectStopDialog";
-import { canStopProject, usesCollaborationScheduler } from "../project-status";
+import { usesCollaborationScheduler } from "../project-status";
 import { WorkflowAdjustmentEditor } from "../components/WorkflowAdjustmentEditor";
 import { AgentToolRecommendation } from "../components/AgentToolRecommendation";
 import { ProjectAuthorizationNotice } from "../components/ProjectAuthorizationNotice";
@@ -192,7 +185,6 @@ type CollaborationGroupUpdateIntent =
   | Omit<Extract<CollaborationGroupUpdate, { action: "rename" }>, "requestId">
   | Omit<Extract<CollaborationGroupUpdate, { action: "dissolve" }>, "requestId">;
 
-type CenterTab = "trace" | "artifacts" | "results";
 const ARTIFACT_PAGE_SIZE = 100;
 const ARTIFACT_DIRECTORY_PAGE_SIZE = 50;
 
@@ -586,42 +578,12 @@ export function AgentRoster({
   onEditModels: () => void;
   onEditGroups: () => void;
 }) {
+  const nodes = workflowOuterNodes(project.orchestration);
   return (
-    <aside className="workspace-panel agent-roster">
-      <div className="panel-heading">
-        <div>
-          <span className="panel-kicker">Orchestration</span>
-          <h2>智能体协作</h2>
-        </div>
-        <div className="agent-roster-heading-actions">
-          <span className="agent-online-count">
-            <span />
-            {workflowOuterNodes(project.orchestration).length} 个外层节点
-          </span>
-          <button
-            type="button"
-            className="agent-model-edit-trigger"
-            onClick={onEditModels}
-            aria-label="编辑 Agent 模型、Prompt、Skills 与 MCP"
-          >
-            <Cpu size={13} />
-            编辑配置
-          </button>
-          {usesCollaborationScheduler(project) && project.status === "draft" && !project.configurationLocked && (
-            <button
-              type="button"
-              className="agent-model-edit-trigger"
-              onClick={onEditGroups}
-              aria-label="编辑协作组配置"
-            >
-              <Layers3 size={13} />
-              编辑协作组
-            </button>
-          )}
-        </div>
-      </div>
-      <div className="agent-roster-list">
-        {workflowOuterNodes(project.orchestration).map((outerNode) => {
+    <RosterPanel nodeCount={nodes.length} onEditModels={onEditModels}
+      onEditGroups={usesCollaborationScheduler(project) && project.status === "draft" && !project.configurationLocked ? onEditGroups : undefined}>
+      {
+        nodes.map((outerNode) => {
           if (outerNode.collaboration) {
             const group = outerNode.collaboration;
             const scopedRoster = project.orchestration.schemaVersion === 3
@@ -738,9 +700,9 @@ export function AgentRoster({
               </div>
             </details>
           );
-        })}
-      </div>
-    </aside>
+        })
+      }
+    </RosterPanel>
   );
 }
 
@@ -3111,11 +3073,6 @@ export function WorkspacePage({
   const [queue, setQueue] = useState<QueueSnapshot>();
   const [queueError, setQueueError] = useState("");
   const [tab, setTab] = useState<CenterTab>("trace");
-  const centerPanelRef = useRef<HTMLElement>(null);
-  const selectTabFromBottom = (next: CenterTab) => {
-    setTab(next);
-    centerPanelRef.current?.scrollIntoView({ block: "start", inline: "nearest" });
-  };
   const [interaction, setInteraction] = useState<"request" | "explainer">();
   const interactionDrawer = useRef<HTMLElement>(null);
   const interactionTrigger = useRef<HTMLButtonElement | null>(null);
@@ -3128,7 +3085,6 @@ export function WorkspacePage({
     setInteraction(undefined);
     interactionTrigger.current?.focus({ preventScroll: true });
   };
-  const [inspectorView, setInspectorView] = useState<"calls" | "context">("calls");
   const [actionLoading, setActionLoading] = useState<
     "pause" | "resume" | "cancel" | undefined
   >();
@@ -3158,7 +3114,6 @@ export function WorkspacePage({
   const [groupUpdateError, setGroupUpdateError] = useState("");
   const [groupUpdateNotice, setGroupUpdateNotice] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [mobileMenu, setMobileMenu] = useState(false);
   const artifactRequestRef = useRef(0);
   const artifactSummaryRequestRef = useRef(0);
   const artifactFilterKeyRef = useRef("");
@@ -3173,12 +3128,9 @@ export function WorkspacePage({
   const liveRuntime = eventStream.live.projectId === projectId ? eventStream.live.runtime : undefined;
   const detailBehindCard = sourceProject?.id === projectId && mergeProjectSnapshot(card, sourceProject) !== sourceProject;
   const project = useMemo(() => {
-    if (sourceProject?.id !== projectId) return undefined;
-    const detail = liveRuntime ? applyLiveRuntimeSnapshot(sourceProject, liveRuntime) : sourceProject;
-    return withProjectAuthorizationWaiting(detailBehindCard && card?.overallProgress
-      ? { ...detail, overallProgress: card.overallProgress }
-      : detail);
-  }, [card, detailBehindCard, projectId, sourceProject, liveRuntime]);
+    if (sourceProject?.id !== projectId || detailBehindCard) return undefined;
+    return withProjectAuthorizationWaiting(liveRuntime ? applyLiveRuntimeSnapshot(sourceProject, liveRuntime) : sourceProject);
+  }, [detailBehindCard, projectId, sourceProject, liveRuntime]);
   const timelineEvents = eventStream.timelineEvents ?? events;
   const livePerformance = eventStream.live.projectId === projectId ? eventStream.live.performance : undefined;
   const performanceEvents = useMemo(() => eventStream.live.projectId === projectId ? timelineEvents : [],
@@ -3215,8 +3167,7 @@ export function WorkspacePage({
       setProject((current) => mergeProjectSnapshot(current, result));
       setProjectError("");
     } catch (reason) {
-      if (request === projectRequestRef.current) setProjectError(reason instanceof Error && reason.name === "TimeoutError"
-        ? "项目详情请求超时" : reason instanceof Error ? reason.message : "项目加载失败");
+      if (request === projectRequestRef.current) setProjectError(reason instanceof Error ? reason.message : "项目加载失败");
     } finally {
       if (request === projectRequestRef.current) setProjectLoading(false);
     }
@@ -3724,17 +3675,22 @@ export function WorkspacePage({
     setGroupEditorOpen(true);
   };
 
-  const traceView = project && eventStream.live.projectId === projectId ? (
+  const displayProject = project ?? card;
+  const sameProjectEvents = eventStream.live.projectId === projectId;
+  const traceView = displayProject && sameProjectEvents ? (
     <TraceView key={projectId} events={events} liveStreams={eventStream.live.streams} liveEvents={eventStream.live.events}
-      project={project} connection={connection} totalEventCount={totalEventCount}
+      project={displayProject} connection={connection} totalEventCount={totalEventCount}
       hasOlder={eventStream.hasOlder ?? false} historyLoading={eventStream.historyLoading ?? false}
       historyError={eventStream.historyError ?? ""} onLoadOlder={eventStream.loadOlder} />
   ) : null;
+  const callGraph = displayProject ? (
+    <AgentCallGraph project={displayProject} events={sameProjectEvents ? timelineEvents : []} historyOnly={!project}
+      harnesses={workflowHarnessCatalog} runtime={workflowRuntime}
+      hasOlder={sameProjectEvents && eventStream.timelineHasOlder} historyLoading={eventStream.timelineHistoryLoading}
+      historyError={sameProjectEvents ? eventStream.timelineHistoryError : ""} onLoadOlder={eventStream.loadOlderTimeline} />
+  ) : null;
 
-  if (!project && projectLoading) {
-    return <WorkspaceLoader />;
-  }
-  if (!project) {
+  if (!project && !projectLoading && (projectError || !card)) {
     return (
       <main className="workspace-fatal">
         <Brand />
@@ -3749,181 +3705,42 @@ export function WorkspacePage({
   }
 
   const waitingForUser =
-    project.phase === "user-intervention-required" &&
+    project?.phase === "user-intervention-required" &&
     project.userIntervention?.status === "pending";
   const mainRecoveryRequired =
-    project.status === "paused" &&
+    project?.status === "paused" &&
     project.phase === "main-recovery-required";
   const gatewayRecoveryRequired =
-    project.status === "paused" &&
+    project?.status === "paused" &&
     project.phase === "gateway-recovery-required";
-  const canPause =
-    !mainRecoveryRequired &&
-    ["running", "queued", "retrying"].includes(project.status);
-  const canResume =
-    !waitingForUser &&
-    !mainRecoveryRequired &&
-    ["paused", "pausing", "interrupted"].includes(project.status);
-  const canCancel = canStopProject(project);
-  const canAddProjectUserInput = ![
+  const canAddProjectUserInput = project && ![
     "cancelled",
     "cancelling",
     "stopped",
     "failed"
   ].includes(project.status);
-  const pendingProjectUserInputs = (project.userInputs ?? []).filter(
+  const pendingProjectUserInputs = (project?.userInputs ?? []).filter(
     (input) => input.status === "pending"
   );
   const canExplain = workflowHarnessCatalog.some((item) => item.available && harnessSupportsPurpose(item, "explainer"));
-  const performanceProject = { ...project, performance: performanceResults };
-  const metrics = resolvePerformanceMetrics(performanceResults, livePerformance, project.status);
+  const performanceProject = project && { ...project, performance: performanceResults };
+  const metrics = displayProject && resolvePerformanceMetrics(performanceResults, livePerformance, displayProject.status);
+  const selection = project && projectResultSelection(project);
 
   return (
-    <main className="workspace-page">
-      <div className="workspace-sticky-top">
-        <header className="workspace-header">
-          <div className="workspace-brand-zone">
-            <button className="back-icon-button" onClick={onBack} title="返回项目列表">
-              <ArrowLeft size={18} />
-            </button>
-            <Brand compact />
-            <i />
-            <div className="workspace-title">
-              <h1>{project.title}</h1>
-              <span>
-                <StatusBadge status={project.status} phase={project.phase} runtime={project.runtime} />
-                <small title="项目资料和运行统计的最近更新时间">记录更新于 {formatRelativeTime(project.updatedAt)}</small>
-                <code>{project.id}</code>
-              </span>
-            </div>
-          </div>
-          <div
-            id="workspace-action-controls"
-            className={`workspace-controls ${mobileMenu ? "mobile-open" : ""}`}
-          >
-            {project.status !== "draft" && <Button variant="secondary" icon={<GitBranch size={16} />} onClick={() => setWorkflowAdjustmentOpen(true)}>查看与调整 Workflow</Button>}
-            {mainRecoveryRequired && (
-              <Button
-                variant="primary"
-                icon={<RefreshCw size={16} />}
-                loading={actionLoading === "resume"}
-                onClick={() => void doAction("resume")}
-              >
-                恢复 Main
-              </Button>
-            )}
-            {canPause && (
-              <Button
-                variant="secondary"
-                icon={<Pause size={16} />}
-                loading={actionLoading === "pause"}
-                onClick={() => void doAction("pause")}
-              >
-                暂停
-              </Button>
-            )}
-            {canResume && (
-              <Button
-                variant="primary"
-                icon={<Play size={16} />}
-                loading={actionLoading === "resume"}
-                onClick={() => void doAction("resume")}
-              >
-                {project.status === "interrupted"
-                  ? "从断点恢复"
-                  : project.status === "pausing"
-                    ? "撤销暂停"
-                    : "继续"}
-              </Button>
-            )}
-            {canCancel && (
-              <Button
-                variant="ghost"
-                icon={<CircleStop size={16} />}
-                onClick={() => setCancelOpen(true)}
-                className="stop-control"
-              >
-                停止
-              </Button>
-            )}
-          </div>
-          <button
-            className="mobile-menu-button"
-            onClick={() => setMobileMenu((value) => !value)}
-            aria-label="项目控制"
-            title="项目控制"
-            aria-expanded={mobileMenu}
-            aria-controls="workspace-action-controls"
-          >
-            <Menu size={20} />
-          </button>
-        </header>
-
-        <div className="workspace-progress-strip">
-          <div className="workspace-progress-primary">
-            <OverallProgressBar
-              progress={project.overallProgress}
-              label={<>
-                <small className="workspace-progress-phase-label">当前阶段</small>{" "}
-                {project.runtime?.waiting?.reason || displayPhase(project.phase)}
-              </>}
-            />
-          </div>
-          <div className="workspace-performance-summary" role="region" aria-label="当前输出性能">
-            <PerformanceMetrics
-              performance={metrics.current}
-              averageFallback={metrics.average}
-              latestToken={metrics.latestToken}
-              hideInactiveSpeed
-              showApproximation={false}
-              compact
-            />
-          </div>
-          <div className="workspace-phase-meta">
-            <span>
-              <small>任务步数</small>
-              <strong>Turn {project.turn}</strong>
-            </span>
-            {project.queuedAgent && !waitingForUser && (
-              <span>
-                <small>
-                  {project.status === "interrupted"
-                    ? "恢复断点"
-                    : "队列"}
-                </small>
-                <strong title={displayAgentName(project.queuedAgent)}>
-                  {project.status === "interrupted"
-                    ? displayAgentName(project.queuedAgent)
-                    : project.queuePosition
-                      ? `#${project.queuePosition}`
-                      : "等待中"}
-                  {project.status !== "interrupted" && project.queueDepth
-                    ? ` / ${project.queueDepth}`
-                    : ""}
-                </strong>
-              </span>
-            )}
-          </div>
-          <div className="project-interaction-actions" role="group" aria-label="项目操作">
-            <button type="button" aria-expanded={interaction === "request"} aria-controls="workspace-user-request"
-              onClick={event => {
-                interactionTrigger.current = event.currentTarget;
-                setInteraction(current => current === "request" ? undefined : "request");
-              }}>
-              <MessageSquareText size={16} aria-hidden="true" />补充科研需求
-              {pendingProjectUserInputs.length > 0 && <span>{pendingProjectUserInputs.length} 待投递</span>}
-            </button>
-            {canExplain && <button type="button" aria-expanded={interaction === "explainer"} aria-controls="workspace-project-explainer"
-              onClick={event => {
-                interactionTrigger.current = event.currentTarget;
-                setInteraction(current => current === "explainer" ? undefined : "explainer");
-              }}>
-              <Bot size={16} aria-hidden="true" />项目解说
-            </button>}
-          </div>
-        </div>
-      </div>
-
+    <main className="workspace-page" aria-label="科研工作台">
+      <WorkspaceHeader projectId={projectId} project={displayProject} onBack={onBack} metrics={metrics}
+        phase={project && (project.runtime?.waiting?.reason || displayPhase(project.phase))}
+        actions={project && {
+          pending: actionLoading, onWorkflow: () => setWorkflowAdjustmentOpen(true),
+          onPause: () => void doAction("pause"), onResume: () => void doAction("resume"), onStop: () => setCancelOpen(true),
+          canExplain, pendingInputs: pendingProjectUserInputs.length, interaction,
+          onInteraction: (view, trigger) => {
+            interactionTrigger.current = trigger;
+            setInteraction(current => current === view ? undefined : view);
+          }
+        }} />
+      {project && <>
         <aside className="project-interaction-drawer" aria-label="项目操作面板" ref={interactionDrawer}
           data-view={interaction} hidden={!interaction || (interaction === "explainer" && !canExplain)}
           onKeyDown={event => {
@@ -4283,124 +4100,61 @@ export function WorkspacePage({
           </ul>
         </section>
       )}
-      <div className="workspace-layout">
-        <AgentRoster
-          project={performanceProject}
-          events={timelineEvents}
-          runtime={workflowRuntime}
-          livePerformance={livePerformance}
-          onEditModels={openModelEditor}
-          onEditGroups={openGroupEditor}
-        />
+      </>}
+      <WorkspacePanels project={displayProject} tab={tab} onTabChange={setTab}
+        traceCount={sameProjectEvents ? totalEventCount : undefined} artifactCount={artifactSummary?.total}
+        resultCount={selection ? displayItems(selection).length : undefined}
+        roster={performanceProject && <AgentRoster project={performanceProject} events={timelineEvents} runtime={workflowRuntime}
+          livePerformance={livePerformance} onEditModels={openModelEditor} onEditGroups={openGroupEditor} />}
+        calls={callGraph}
+        context={performanceProject && <ContextPanel project={performanceProject} events={recentOperationalEvents} eventCount={totalEventCount}
+          artifactCount={artifactSummary?.total ?? 0} queue={queue} queueError={queueError} livePerformance={livePerformance} />}
+        assistance={project?.mainAssistance?.length ? <MainAssistancePanel records={project.mainAssistance} /> : undefined}>
+        {tab === "trace" ? traceView : tab === "artifacts" ? (
+          <ArtifactsView
+            projectId={projectId}
+            summary={artifactSummary}
+            artifacts={artifacts}
+            directoryEntries={artifactDirectoryEntries}
+            directory={artifactDirectory}
+            directoryTotal={artifactDirectoryTotal}
+            onDirectoryChange={(directory) => {
+              if (directory === artifactDirectory) return;
+              artifactRequestRef.current += 1;
+              setArtifactDirectory(directory);
+              setArtifactDirectoryTotal(0);
+              setArtifactDirectoryEntries([]);
+              setArtifactOffset(0);
+              setArtifactHasMore(false);
+            }}
+            loading={artifactsLoading}
+            pageLoading={artifactPageLoading}
+            hasMore={artifactHasMore}
+            onLoadMore={() => {
+              if (artifactSearchQuery) {
+                void loadArtifactSearchPage(artifactOffset, true);
+              } else {
+                void loadArtifactDirectory(
+                  artifactDirectory,
+                  artifactOffset,
+                  true
+                );
+              }
+            }}
+            query={artifactQuery}
+            onQueryChange={(query) => {
+              artifactRequestRef.current += 1;
+              setArtifactQuery(query);
+              setArtifacts([]);
+              setArtifactHasMore(false);
+              if (!query.trim()) setArtifactSearchQuery("");
+            }}
+            error={artifactsError}
+          />
+        ) : project && <FinalResultsView projectId={projectId} project={project} />}
+      </WorkspacePanels>
 
-        <section ref={centerPanelRef} className={`workspace-panel workspace-center ${tab === "trace" ? "workspace-center-trace" : ""}`}>
-          <div className="center-tabs">
-            <div role="tablist">
-              <button
-                className={tab === "trace" ? "active" : ""}
-                onClick={() => setTab("trace")}
-                role="tab"
-                aria-selected={tab === "trace"}
-              >
-                <Activity size={16} />
-                实时轨迹
-                {totalEventCount > 0 && <span>{totalEventCount}</span>}
-              </button>
-              <button
-                className={tab === "artifacts" ? "active" : ""}
-                onClick={() => setTab("artifacts")}
-                role="tab"
-                aria-selected={tab === "artifacts"}
-              >
-                <FolderOpen size={16} />
-                研究产物
-                {(artifactSummary?.total ?? 0) > 0 && <span>{artifactSummary?.total}</span>}
-              </button>
-              <button
-                className={tab === "results" ? "active" : ""}
-                onClick={() => setTab("results")}
-                role="tab"
-                aria-selected={tab === "results"}
-              >
-                <Gauge size={16} />
-                最终结果
-                {projectResultSelection(project) && <span>{displayItems(projectResultSelection(project)).length}</span>}
-              </button>
-            </div>
-          </div>
-          {tab === "trace" ? traceView : tab === "artifacts" ? (
-            <ArtifactsView
-              projectId={projectId}
-              summary={artifactSummary}
-              artifacts={artifacts}
-              directoryEntries={artifactDirectoryEntries}
-              directory={artifactDirectory}
-              directoryTotal={artifactDirectoryTotal}
-              onDirectoryChange={(directory) => {
-                if (directory === artifactDirectory) return;
-                artifactRequestRef.current += 1;
-                setArtifactDirectory(directory);
-                setArtifactDirectoryTotal(0);
-                setArtifactDirectoryEntries([]);
-                setArtifactOffset(0);
-                setArtifactHasMore(false);
-              }}
-              loading={artifactsLoading}
-              pageLoading={artifactPageLoading}
-              hasMore={artifactHasMore}
-              onLoadMore={() => {
-                if (artifactSearchQuery) {
-                  void loadArtifactSearchPage(artifactOffset, true);
-                } else {
-                  void loadArtifactDirectory(
-                    artifactDirectory,
-                    artifactOffset,
-                    true
-                  );
-                }
-              }}
-              query={artifactQuery}
-              onQueryChange={(query) => {
-                artifactRequestRef.current += 1;
-                setArtifactQuery(query);
-                setArtifacts([]);
-                setArtifactHasMore(false);
-                if (!query.trim()) setArtifactSearchQuery("");
-              }}
-              error={artifactsError}
-            />
-          ) : (
-            <FinalResultsView projectId={projectId} project={project} />
-          )}
-        </section>
-
-        <section className="workspace-inspector" aria-label="项目监控">
-          <ScionTabs label="项目监控视图" value={inspectorView} onChange={setInspectorView} tabs={[
-            { value: "calls", label: <><GitBranch size={15} aria-hidden="true" />调用轨迹</>,
-              content: <AgentCallGraph project={project} events={timelineEvents} harnesses={workflowHarnessCatalog} runtime={workflowRuntime}
-                hasOlder={eventStream.timelineHasOlder} historyLoading={eventStream.timelineHistoryLoading}
-                historyError={eventStream.timelineHistoryError} onLoadOlder={eventStream.loadOlderTimeline} /> },
-            { value: "context", label: <><Gauge size={15} aria-hidden="true" />运行详情</>,
-              content: <ContextPanel project={performanceProject} events={recentOperationalEvents} eventCount={totalEventCount}
-                artifactCount={artifactSummary?.total ?? 0} queue={queue} queueError={queueError} livePerformance={livePerformance} /> }
-          ]} />
-          {Boolean(project.mainAssistance?.length) && <MainAssistancePanel records={project.mainAssistance!} />}
-        </section>
-      </div>
-
-      <nav className="mobile-workspace-nav" aria-label="项目内容导航">
-        <button type="button" aria-current={tab === "trace" ? "true" : undefined} onClick={() => selectTabFromBottom("trace")}>
-          <Activity size={18} />轨迹
-        </button>
-        <button type="button" aria-current={tab === "artifacts" ? "true" : undefined} onClick={() => selectTabFromBottom("artifacts")}>
-          <FolderOpen size={18} />产物
-        </button>
-        <button type="button" aria-current={tab === "results" ? "true" : undefined} onClick={() => selectTabFromBottom("results")}>
-          <Gauge size={18} />结果
-        </button>
-      </nav>
-
-      {cancelOpen && (
+      {project && cancelOpen && (
         <ProjectStopDialog
           title={project.title}
           loading={actionLoading === "cancel"}
@@ -4408,7 +4162,7 @@ export function WorkspacePage({
           onConfirm={() => void doAction("cancel")}
         />
       )}
-      {modelEditorOpen && (
+      {project && modelEditorOpen && (
         <AgentModelEditor
           project={project}
           harnesses={workflowHarnessCatalog}
@@ -4427,10 +4181,10 @@ export function WorkspacePage({
           onApply={applyAgentConfigs}
         />
       )}
-      {workflowAdjustmentOpen && <WorkflowAdjustmentEditor key={project.id} project={project} eventRevision={workflowAdjustmentEventRevision} gateways={recommendationGateways}
+      {project && workflowAdjustmentOpen && <WorkflowAdjustmentEditor key={project.id} project={project} eventRevision={workflowAdjustmentEventRevision} gateways={recommendationGateways}
         harnesses={workflowHarnessCatalog} skills={skillOptions} mcpDirectory={mcpDirectory} onAddSkill={addSkillCandidate}
         onWorkflowApplied={scheduleProjectRefresh} onClose={() => setWorkflowAdjustmentOpen(false)} />}
-      {groupEditorOpen && usesCollaborationScheduler(project) && (
+      {project && groupEditorOpen && usesCollaborationScheduler(project) && (
         <CollaborationGroupEditor
           project={project}
           saving={groupUpdateLoading}

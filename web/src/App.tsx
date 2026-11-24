@@ -364,6 +364,7 @@ function AppContent() {
         {route.name === "global-settings" && <GlobalSettings />}
         {route.name === "workspace" && (
           <WorkspacePage
+            key={route.projectId}
             projectId={route.projectId}
             onBack={() => navigate("/projects")}
           />

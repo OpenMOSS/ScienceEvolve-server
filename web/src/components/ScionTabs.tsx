@@ -1,10 +1,11 @@
 import { useId, type ReactNode } from "react";
 
-export function ScionTabs<Value extends string>({ label, value, tabs, onChange }: {
+export function ScionTabs<Value extends string>({ label, value, tabs, onChange, disabled }: {
   label: string;
   value: Value;
   tabs: readonly { value: Value; label: ReactNode; content: ReactNode }[];
   onChange: (value: Value) => void;
+  disabled?: boolean;
 }) {
   const id = useId();
   const tabId = (key: Value) => `${id}-tab-${key}`;
@@ -15,7 +16,7 @@ export function ScionTabs<Value extends string>({ label, value, tabs, onChange }
       {tabs.map((tab, index) => {
         const selected = tab.value === value;
         return <div key={tab.value} data-slot="tabs-trigger-wrapper" data-value={tab.value}>
-          <button type="button" role="tab" id={tabId(tab.value)} aria-selected={selected} aria-controls={panelId(tab.value)}
+          <button type="button" role="tab" disabled={disabled} id={tabId(tab.value)} aria-selected={selected} aria-controls={panelId(tab.value)}
             data-slot="tabs-trigger" data-value={tab.value} data-selected={selected ? "" : undefined} tabIndex={selected ? 0 : -1}
             onClick={() => onChange(tab.value)} onKeyDown={event => {
               const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;

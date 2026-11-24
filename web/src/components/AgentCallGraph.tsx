@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { formatClock, SYSTEM_CONTROLLER_AGENT } from "../lib";
 import type { AgentEvent, AgentName, HarnessCatalogEntry, Project } from "../types";
 import { WorkflowCanvasRuntime } from "./workflow-canvas/WorkflowCanvasRuntime";
+import { LoadingWorkflow } from "./workflow-canvas/WorkflowSidebarCard";
 import { Button } from "./Common";
 import type { WorkflowRuntimeState } from "./workflow-canvas/core/workflow-runtime";
 
@@ -170,9 +171,10 @@ export const AgentCallGraph = memo(function AgentCallGraph({
   return (
     <aside className="workspace-panel agent-call-graph-panel" role="region" aria-label={historyOnly ? "Agent 调用记录" : "Agent 调用轨迹图"}>
       <div className="agent-call-graph-scroll">
-        {!historyOnly && <div className="agent-call-runtime-map" data-runtime-ledger="true">
-          <WorkflowCanvasRuntime project={project} events={events} harnesses={harnesses} runtime={runtime} />
-        </div>}
+        <div className="agent-call-runtime-map" data-runtime-ledger="true">
+          {historyOnly ? <LoadingWorkflow cycle={project.cycle} />
+            : <WorkflowCanvasRuntime project={project} events={events} harnesses={harnesses} runtime={runtime} />}
+        </div>
 
         <h2 className="agent-call-ledger-title">调用记录</h2>
         <div className="agent-call-page-row">

@@ -534,6 +534,14 @@ function canonicalTraceFixture(harnessId: string): AgentEvent[] {
   ];
 }
 
+function readyAgentEditButton() {
+  return waitFor(() => {
+    const button = screen.getByRole("button", { name: "编辑 Agent 模型、Prompt、Skills 与 MCP" });
+    expect(button).toBeEnabled();
+    return button;
+  });
+}
+
 describe("Workspace task progress", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -1617,10 +1625,11 @@ describe("Workspace task progress", () => {
     expect(JSON.stringify(events)).toBe(original);
   });
 
-  it.each([true, false])("waits for full details before showing the workspace (complete list=%s)", async complete => {
+  it.each(["complete", "partial", "restored"])("shows the roster, call history and trace while full detail is pending (%s list)", async source => {
     const cached = { ...project, updatedAt: "2026-11-01T00:00:01Z",
       overallProgress: { ...project.overallProgress, percent: 42, label: "第一版进度" } };
-    cacheProjectList([cached], Date.now(), complete);
+    cacheProjectList([cached], Date.now(), source !== "partial");
+    if (source === "restored") clearProjectListMemoryCache();
     let finish!: (project: Project) => void;
     vi.mocked(getProject).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
     vi.useFakeTimers();
@@ -1629,36 +1638,102 @@ describe("Workspace task progress", () => {
     const workspace = <WorkspacePage projectId={project.id} onBack={vi.fn()} />;
     const view = render(workspace);
     try {
-      expect(screen.getByText("正在进入科研工作台…")).toBeVisible();
-      expect(screen.queryByText("第一版进度")).not.toBeInTheDocument();
+      expect(screen.getByText("第一版进度")).toBeVisible();
+      expect(screen.getByText("上次记录")).toBeVisible();
+      expect(screen.getByText("正在加载项目详情…")).toBeVisible();
+      const roster = within(screen.getByRole("complementary", { name: "智能体协作" }));
+      for (const agent of cached.orchestration.agents) expect(roster.getByText(agent.name)).toBeVisible();
+      expect(roster.queryByText("未配置模型")).not.toBeInTheDocument();
+      expect(roster.getByRole("button", { name: /编辑 Agent 模型/ })).toBeDisabled();
+      const monitor = within(screen.getByRole("region", { name: "项目监控" }));
+      expect(screen.getByText(cached.id)).toBeVisible();
+      expect(screen.getByTitle("execution")).toBeVisible();
+      const tabs = screen.getByRole("tablist", { name: "项目内容" });
+      expect(within(tabs).getAllByRole("tab")).toHaveLength(3);
+      expect(monitor.getByRole("tab", { name: "调用轨迹" })).toHaveAttribute("aria-selected", "true");
+      expect(monitor.getByRole("heading", { name: "运行流程" })).toBeVisible();
+      expect(monitor.queryByText("任务快照")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "暂停" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "停止" })).toBeDisabled();
       expect(Date.now() - start).toBe(0);
       expect(screen.queryByText("工作记录 2801")).not.toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(120); });
-      eventStreamMock.events = Array.from({ length: 200 }, (_, index) => ({
+      eventStreamMock.events = [{ seq: 2800, type: "agent.started", agent: "review", invocationId: "inv-review",
+        ts: "2026-11-01T00:00:00Z", message: "开始评审" }, ...Array.from({ length: 200 }, (_, index) => ({
         seq: 2801 + index, type: "agent.output", agent: "main", ts: "2026-11-01T00:00:01Z", message: "工作记录 " + (2801 + index)
-      }));
+      }))];
+      eventStreamMock.projectId = "another-project";
       view.rerender(<WorkspacePage projectId={project.id} onBack={vi.fn()} />);
+      expect(monitor.queryByText("review Agent")).not.toBeInTheDocument();
       expect(screen.queryByText("工作记录 2801")).not.toBeInTheDocument();
+      eventStreamMock.projectId = project.id;
+      view.rerender(<WorkspacePage projectId={project.id} onBack={vi.fn()} />);
+      expect(within(screen.getByRole("region", { name: "实时轨迹" })).getByText("工作记录 2801")).toBeVisible();
+      expect(monitor.getByText("review Agent")).toBeVisible();
+      expect(monitor.queryByRole("region", { name: "Agent 调用轨迹图" })).not.toBeInTheDocument();
       expect(Date.now() - start).toBe(120);
-      expect(screen.queryByRole("button", { name: "暂停项目" })).not.toBeInTheDocument();
+      const search = screen.getByPlaceholderText("搜索 Agent 消息");
+      fireEvent.change(search, { target: { value: "工作记录" } });
+      const trace = screen.getByLabelText("实时轨迹内容");
+      const follow = screen.getByRole("button", { name: /跟随/ });
+      fireEvent.click(follow);
+      expect(follow).toHaveAttribute("aria-pressed", "false");
       expect(getProject).toHaveBeenCalledWith(project.id);
       await act(async () => finish({ ...cached, updatedAt: "2026-11-01T00:00:00Z",
         overallProgress: { ...cached.overallProgress, percent: 20, label: "迟到的旧进度" } }));
-      expect(screen.getByRole("heading", { name: project.title })).toBeVisible();
-      expect(screen.getByText("第一版进度")).toBeInTheDocument();
-      expect(screen.getByText("工作记录 2801")).toBeVisible();
+      expect(screen.getByText("第一版进度")).toBeVisible();
       expect(screen.queryByText("迟到的旧进度")).not.toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
       expect(getProject).toHaveBeenCalledTimes(2);
       await act(async () => finish({ ...cached, updatedAt: "2026-11-01T00:00:02Z", status: "completed", phase: "accepted",
         overallProgress: { ...cached.overallProgress, percent: 100, label: "已经交付" } }));
       expect(readCachedProjectList()?.projects[0].overallProgress.percent).toBe(100);
+      expect(screen.queryByText("正在加载项目详情…")).not.toBeInTheDocument();
+      expect(screen.getByRole("region", { name: "Agent 调用轨迹图" })).toBeVisible();
+      expect(screen.getByRole("tablist", { name: "项目内容" })).toBe(tabs);
+      expect(screen.getByPlaceholderText("搜索 Agent 消息")).toBe(search);
+      expect(search).toHaveValue("工作记录");
+      expect(screen.getByLabelText("实时轨迹内容")).toBe(trace);
+      expect(follow).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByRole("button", { name: /编辑 Agent 模型/ })).toBeEnabled();
     } finally {
       view.unmount();
       clearProjectListMemoryCache();
       localStorage.clear();
       vi.useRealTimers();
     }
+  });
+
+  it("opens a direct link in the workspace layout before any project data and keeps the selected tab", async () => {
+    const id = "prj_direct_workspace";
+    let finish!: (value: Project) => void;
+    vi.mocked(getProject).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    render(<WorkspacePage projectId={id} onBack={vi.fn()} />);
+    const tabs = screen.getByRole("tablist", { name: "项目内容" });
+    const results = within(tabs).getByRole("tab", { name: "最终结果" });
+    expect(screen.getByRole("heading", { name: "智能体协作" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "运行流程" })).toBeVisible();
+    expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
+    expect(screen.getByRole("button", { name: "查看与调整 Workflow" })).toBeDisabled();
+    fireEvent.click(results);
+    const details = screen.getByRole("tab", { name: "运行详情" });
+    fireEvent.click(details);
+    await waitFor(() => expect(getProject).toHaveBeenCalledWith(id));
+    await act(async () => finish({ ...project, id }));
+    expect(screen.getByRole("tablist", { name: "项目内容" })).toBe(tabs);
+    expect(results).toHaveAttribute("aria-selected", "true");
+    expect(details).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "查看与调整 Workflow" })).toBeEnabled();
+  });
+
+  it("reports a failed direct link without leaving the workspace in its loading state", async () => {
+    vi.mocked(getProject).mockRejectedValue(new Error("读取详情失败"));
+    render(<WorkspacePage projectId="prj_missing_workspace" onBack={vi.fn()} />);
+    expect(await screen.findByText("读取详情失败")).toBeVisible();
+    vi.mocked(getProject).mockResolvedValue({ ...project, id: "prj_missing_workspace" });
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    expect(await screen.findByRole("heading", { name: project.title })).toBeVisible();
+    expect(screen.queryByText("正在加载项目详情…")).not.toBeInTheDocument();
   });
 
   it("renders a cached project while a slow background snapshot is still pending", () => {
@@ -2408,7 +2483,7 @@ describe("Workspace task progress", () => {
     }));
     const user = userEvent.setup();
     render(<WorkspacePage projectId={draft.id} onBack={vi.fn()} />);
-    await user.click(await screen.findByRole("button", { name: "编辑 Agent 模型、Prompt、Skills 与 MCP" }));
+    await user.click(await readyAgentEditButton());
     const dialog = screen.getByRole("dialog", { name: "编辑 Agent 完整配置" });
     fireEvent.change(within(dialog).getByLabelText("idea自定义 Prompt"), { target: { value: "最新实验任务指令" } });
     fireEvent.change(within(dialog).getByLabelText("writing自定义 Prompt"), { target: { value: "另一个身份尚未保存的写作要求" } });
@@ -2443,7 +2518,7 @@ describe("Workspace task progress", () => {
     vi.mocked(getProject).mockResolvedValue(draft);
     const user = userEvent.setup();
     render(<WorkspacePage projectId={draft.id} onBack={vi.fn()} />);
-    await user.click(await screen.findByRole("button", { name: "编辑 Agent 模型、Prompt、Skills 与 MCP" }));
+    await user.click(await readyAgentEditButton());
     const dialog = screen.getByRole("dialog", { name: "编辑 Agent 完整配置" });
     const ideaRow = within(dialog).getByLabelText("idea自定义 Prompt").closest(".agent-model-edit-row")! as HTMLElement;
     const recommend = within(ideaRow).getByRole("button", { name: "推荐 Skill / MCP" });
@@ -2475,7 +2550,7 @@ describe("Workspace task progress", () => {
     try {
       const user = userEvent.setup();
       render(<WorkspacePage projectId={draft.id} onBack={vi.fn()} />);
-      await user.click(await screen.findByRole("button", { name: "编辑 Agent 模型、Prompt、Skills 与 MCP" }));
+      await user.click(await readyAgentEditButton());
       const dialog = screen.getByRole("dialog", { name: "编辑 Agent 完整配置" });
       await waitFor(() => expect(within(dialog).getByLabelText("推荐 Explainer Harness")).toBeEnabled());
       await user.click(within(dialog).getByRole("button", { name: "调整推荐模型" }));
@@ -2500,7 +2575,7 @@ describe("Workspace task progress", () => {
   it("opens Agent configuration for an already started project", async () => {
     const user = userEvent.setup();
     render(<WorkspacePage projectId={project.id} onBack={vi.fn()} />);
-    const edit = await screen.findByRole("button", { name: "编辑 Agent 模型、Prompt、Skills 与 MCP" });
+    const edit = await readyAgentEditButton();
     expect(edit).toBeEnabled();
     await user.click(edit);
     expect(await screen.findByRole("dialog", { name: "编辑 Agent 完整配置" })).toBeInTheDocument();
