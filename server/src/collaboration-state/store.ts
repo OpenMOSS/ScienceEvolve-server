@@ -9,6 +9,7 @@ import { MAX_TASK_REPAIR_WAKEUPS } from "../task-supervision.js";
 import type { WorkflowReplayConfigurationHistory } from "../workflow-replay.js";
 import { agentGitDeliveryStatus, agentGitFactsSynchronized, type AgentGitDeliveryStatus } from "../agent-git-delivery.js";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { WriterOwner, type WriterOwnerAttachment } from "./writer-owner.js";
 import { acquireOwnerEpoch, assertOwnerProtocol, initializeOwnerDatabase, writerCommitUnconfirmed } from "./owner-protocol.js";
@@ -1546,15 +1547,43 @@ export class CollaborationStateDatabase {
     }
   }
 
-  private commitMutation(): void {
+  private reportLockContention(phase: string, error: unknown, diagnostics?: MutationDiagnostics): void {
+    const sqlite = error as { code?: string; errcode?: number } | null;
+    if (sqlite?.code !== "ERR_SQLITE_ERROR" || typeof sqlite.errcode !== "number" || (sqlite.errcode & 0xff) !== 5) return;
+    try {
+      let locks: Array<{ kind: string; mode: string; pid: number; start: string; end: string }> | null = null;
+      let lockCount: number | undefined;
+      if (process.platform === "linux") {
+        const { device, inode } = this.owner.binding().database, dev = BigInt(device);
+        // /proc/locks uses Linux major:minor in hexadecimal and inode in decimal.
+        const major = ((dev >> 8n) & 0xfffn) | ((dev >> 32n) & 0xfffff000n);
+        const minor = (dev & 0xffn) | ((dev >> 12n) & 0xffffff00n);
+        const key = `${major.toString(16).padStart(2, "0")}:${minor.toString(16).padStart(2, "0")}:${inode}`;
+        try {
+          const held = readFileSync("/proc/locks", "utf8").split("\n").filter(row => row.includes(key))
+            .map(row => row.trim().split(/\s+/)).filter(([, kind, , , , identity]) => (kind === "POSIX" || kind === "OFDLCK") && identity === key);
+          lockCount = held.length;
+          locks = held.slice(0, 16).map(([, kind, , mode, pid, , start, end]) => ({ kind, mode, pid: Number(pid), start, end }));
+        } catch { /* A restricted /proc is unknown, not an empty lock set. */ }
+      }
+      console.warn("Collaboration SQLite lock contention", { timestamp: new Date(this.options.now()).toISOString(),
+        phase, sqliteCode: sqlite.errcode, inTransaction: this.database.isTransaction, epoch: this.lease.epoch, writerPid: process.pid,
+        ...(diagnostics && { operation: diagnostics.operation, projectId: diagnostics.projectId, documentName: diagnostics.documentName }),
+        visibleFileLocks: locks, visibleFileLockCount: lockCount });
+    } catch { /* Diagnostics cannot replace the SQLite error or change the writer outcome. */ }
+  }
+
+  private commitMutation(diagnostics?: MutationDiagnostics): void {
     try { this.database.exec("COMMIT"); }
     catch (error) {
+      this.reportLockContention("COMMIT", error, diagnostics);
       const sqlite = error as { code?: string; errcode?: number } | null;
       // Plain SQLITE_BUSY can leave this exact transaction open while a reader drains.
       // Allow one more busy-timeout window; never rerun work or its publication callback.
       if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 5 || !this.database.isTransaction) throw error;
       this.assertLeaseHeld();
-      this.database.exec("COMMIT");
+      try { this.database.exec("COMMIT"); }
+      catch (retryError) { this.reportLockContention("COMMIT retry", retryError, diagnostics); throw retryError; }
     }
   }
 
@@ -1590,13 +1619,14 @@ export class CollaborationStateDatabase {
         throw error;
       }
       const commitStarted = performance.now();
-      try { this.commitMutation(); }
+      try { this.commitMutation(diagnostics); }
       catch (error) { committed = null; throw writerCommitUnconfirmed(this.owner, error); }
       finally { commitMs = performance.now() - commitStarted; }
       committed = true;
       return value;
     } catch (error) {
       if (began) this.rollbackAfterFailure();
+      else this.reportLockContention(publishView ? "BEGIN EXCLUSIVE" : "BEGIN IMMEDIATE", error, diagnostics);
       throw error;
     } finally {
       const durationMs = performance.now() - started;

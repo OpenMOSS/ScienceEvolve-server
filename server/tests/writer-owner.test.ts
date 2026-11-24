@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { promises as fs } from "node:fs";
@@ -260,6 +261,33 @@ it.each([true, false])("handles COMMIT BUSY in the original transaction only (re
     expect(raw.isTransaction).toBe(false);
     expect(reader.prepare("SELECT count(*) AS n FROM project_events WHERE request_id='commit-busy'").get()?.n).toBe(release ? 1 : 0);
   } finally { spy.mockRestore(); reader.close(); }
+});
+
+it.skipIf(process.platform !== "linux")("reports the visible independent reader at busy admission and COMMIT without logging request data", async () => {
+  const f = await fixture(), raw = Reflect.get(f.database, "database") as DatabaseSync;
+  raw.exec("PRAGMA busy_timeout=20");
+  const program = `const {DatabaseSync}=require('node:sqlite'); const reader=new DatabaseSync(process.argv[1],{readOnly:true});
+    reader.exec('BEGIN'); reader.prepare('SELECT epoch FROM writer_service_owner').get();
+    process.on('disconnect',()=>reader.close()); process.send('holding');`;
+  const child = spawn(process.execPath, ["--input-type=commonjs", "-e", program, f.databasePath], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  const stopped = once(child, "exit"), warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await Promise.race([once(child, "message").then(([message]) => expect(message).toBe("holding")),
+      stopped.then(([code]) => { throw new Error(`Reader exited before lock acquisition (${code})`); })]);
+    const projectId = "unpublished";
+    const publishView = vi.fn();
+    expect(() => f.database.createProject({ projectId, workflowRevision: 1, workflowSnapshot: {}, git: { enabled: false, status: "disabled" },
+      formalState: { checkpoint: { id: projectId, status: "queued" } as import("../src/types.js").ProjectState, publishView } }))
+      .toThrow(expect.objectContaining({ errcode: 5 }));
+    expect(publishView).not.toHaveBeenCalled(); f.database.assertWriterAvailable();
+    expect(() => f.database.appendEvent({ projectId: "project", type: "test.lock", payload: { text: "private fixture payload" } }))
+      .toThrow(expect.objectContaining({ code: "WRITER_COMMIT_UNCONFIRMED" }));
+    for (const [phase, inTransaction] of [["BEGIN EXCLUSIVE", false], ["COMMIT", true], ["COMMIT retry", true]] as const) {
+      expect(warn).toHaveBeenCalledWith("Collaboration SQLite lock contention", expect.objectContaining({ phase, sqliteCode: 5, inTransaction,
+        writerPid: process.pid, visibleFileLocks: expect.arrayContaining([expect.objectContaining({ pid: child.pid, mode: "READ" })]) }));
+    }
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("private fixture payload");
+  } finally { warn.mockRestore(); if (child.connected) child.disconnect(); await stopped; }
 });
 
 it("does not retry a busy COMMIT after writer availability is revoked", async () => {
