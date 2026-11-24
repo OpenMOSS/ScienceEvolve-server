@@ -1273,6 +1273,12 @@ interface MutationResult<T> {
   revision: number;
 }
 
+type InitializedDomain = { domain: ProjectStateDomain; initialView?: ProjectStateDocument };
+
+function publishInitialView(publish?: (document: ProjectStateDocument) => void) {
+  return publish && ((created?: InitializedDomain) => { if (created?.initialView) publish(created.initialView); });
+}
+
 interface MutationDiagnostics {
   operation: string;
   projectId: string;
@@ -1552,7 +1558,7 @@ export class CollaborationStateDatabase {
     }
   }
 
-  private immediate<T>(work: () => T, diagnostics?: MutationDiagnostics): T {
+  private immediate<T>(work: () => T, diagnostics?: MutationDiagnostics, publishView?: (value: T) => void): T {
     this.assertOpen();
     this.owner.assertHeld();
     const started = performance.now();
@@ -1561,13 +1567,28 @@ export class CollaborationStateDatabase {
     let began = false;
     let workMs = 0, commitMs = 0;
     try {
-      this.database.exec("BEGIN IMMEDIATE"); began = true;
+      // In DELETE mode a reader can block the upgrade from RESERVED to EXCLUSIVE at COMMIT.
+      // For file publication, admit the write only after existing readers have drained.
+      this.database.exec(publishView ? "BEGIN EXCLUSIVE" : "BEGIN IMMEDIATE"); began = true;
       beganAt = performance.now();
       this.assertLeaseHeld();
       const workStarted = performance.now();
       let value: T;
-      try { value = work(); } finally { workMs = performance.now() - workStarted; }
-      this.assertLeaseHeld();
+      try {
+        value = work();
+        if (publishView) {
+          this.assertLeaseHeld();
+          const publishing = performance.now();
+          try { publishView(value); }
+          finally { if (diagnostics?.timings) diagnostics.timings.publishMs = performance.now() - publishing; }
+        }
+      } finally { workMs = performance.now() - workStarted; }
+      try { this.assertLeaseHeld(); }
+      catch (error) {
+        // A successful publication may already be visible. SQL rollback alone cannot undo it.
+        if (publishView) this.owner.fence(error);
+        throw error;
+      }
       const commitStarted = performance.now();
       try { this.commitMutation(); }
       catch (error) { committed = null; throw writerCommitUnconfirmed(this.owner, error); }
@@ -1610,7 +1631,8 @@ export class CollaborationStateDatabase {
     projectId: string,
     expectedRevision: number | undefined,
     work: (head: HeadRow) => MutationValue<T>,
-    diagnostics?: MutationDiagnostics
+    diagnostics?: MutationDiagnostics,
+    publishView?: (value: T) => void
   ): MutationResult<T> {
     return this.immediate(() => {
       const head = this.head(projectId);
@@ -1629,7 +1651,7 @@ export class CollaborationStateDatabase {
         throw new StaleProjectRevisionError(projectId, head.revision, actual);
       }
       return { value: mutation.value, revision: head.revision + 1 };
-    }, diagnostics);
+    }, diagnostics, publishView && (result => publishView(result.value)));
   }
 
   private isoNow(): string {
@@ -1700,10 +1722,10 @@ export class CollaborationStateDatabase {
         UPDATE project_heads SET revision = 1, updated_at = ?
         WHERE project_id = ? AND revision = 0
       `).run(timestamp, projectId);
-      if (input.formalState) this.initializeProjectStateDomainInTransaction(this.head(projectId), {
-        projectId, scheduler: projectScheduler({ git: input.git, orchestration: input.formalState.checkpoint.orchestration }), ...input.formalState
-      });
-    });
+      if (input.formalState) return this.initializeProjectStateDomainInTransaction(this.head(projectId), {
+        projectId, scheduler: projectScheduler({ git: input.git, orchestration: input.formalState.checkpoint.orchestration }), checkpoint: input.formalState.checkpoint
+      }).value;
+    }, undefined, publishInitialView(input.formalState?.publishView));
     return this.projectState(projectId);
   }
 
@@ -17707,15 +17729,16 @@ export class CollaborationStateDatabase {
    * Opening the service never registers or migrates an existing project. */
   initializeProjectStateDomain(input: { projectId: string; scheduler: ProjectStateDomain["scheduler"]; checkpoint: ProjectState;
     publishView?: (document: ProjectStateDocument) => void }): ProjectStateDomain {
-    return this.mutateProject(input.projectId, undefined, head => this.initializeProjectStateDomainInTransaction(head, input)).value;
+    return this.mutateProject(input.projectId, undefined, head => this.initializeProjectStateDomainInTransaction(head, input),
+      undefined, publishInitialView(input.publishView)).value.domain;
   }
 
   private initializeProjectStateDomainInTransaction(head: HeadRow, input: { projectId: string; scheduler: ProjectStateDomain["scheduler"];
-    checkpoint: ProjectState; publishView?: (document: ProjectStateDocument) => void }): MutationValue<ProjectStateDomain> {
+    checkpoint: ProjectState }): MutationValue<InitializedDomain> {
     const prior = this.projectStateDomain(input.projectId);
     if (prior) {
       if (prior.scheduler !== input.scheduler) throw new CollaborationStateError("IDEMPOTENCY_CONFLICT", "Project state scheduler cannot change");
-      return { changed: false, value: prior };
+      return { changed: false, value: { domain: prior } };
     }
     const state = input.checkpoint;
     const git = parseJson<ProjectGitState>(head.git_state_json, { enabled: false, status: "disabled" });
@@ -17742,8 +17765,7 @@ export class CollaborationStateDatabase {
       ts: createdAt, type: "project.state.domain.initialized", payload: { object: { kind: "project", id: input.projectId }, domain,
         executionIds: state.activeAgentExecution ? [state.activeAgentExecution.id] : [], checkpointVersion: documents.get("project.checkpoint")!.version,
         ledgerVersion: documents.get("sii.ledger")!.version, ...(state.activeAgentExecution ? { execution: state.activeAgentExecution } : {}) } });
-    input.publishView?.(documents.get("project.checkpoint")!);
-    return { changed: true, value: domain };
+    return { changed: true, value: { domain, initialView: documents.get("project.checkpoint")! } };
   }
 
   writeProjectStateDocument(projectId: string, name: ProjectStateDocumentName, value: unknown, expectedVersion: string,
@@ -17760,13 +17782,12 @@ export class CollaborationStateDatabase {
           throw new CollaborationStateError("WORKFLOW_ADJUSTMENT_CONFLICT", "Workflow authority changed during serial persistence; retry the current formal version");
         this.assertRetainedWorkflowSessionHarnesses(projectId, current.snapshot.agents, prepared.saved);
       }
-      return this.commitProjectStateDocument(head, prepared, publishView);
-    }, { operation: "project-state-document", projectId, documentName: name, timings: prepared.timings }).value;
+      return this.commitProjectStateDocument(head, prepared);
+    }, { operation: "project-state-document", projectId, documentName: name, timings: prepared.timings }, publishView).value;
   }
 
-  private writeProjectStateDocumentInTransaction(head: HeadRow, name: ProjectStateDocumentName, value: unknown, expectedVersion: string,
-    publishView?: (document: ProjectStateDocument) => void): MutationValue<ProjectStateDocument> {
-    return this.commitProjectStateDocument(head, this.prepareProjectStateDocument(String(head.project_id), name, value, expectedVersion), publishView);
+  private writeProjectStateDocumentInTransaction(head: HeadRow, name: ProjectStateDocumentName, value: unknown, expectedVersion: string): MutationValue<ProjectStateDocument> {
+    return this.commitProjectStateDocument(head, this.prepareProjectStateDocument(String(head.project_id), name, value, expectedVersion));
   }
 
   private prepareProjectStateDocument(projectId: string, name: ProjectStateDocumentName, value: unknown, expectedVersion: string) {
@@ -17820,8 +17841,7 @@ export class CollaborationStateDatabase {
     return { prior, document, saved, json, unchanged, changes, execution, previousExecution, executionIds, experimentIds, timings };
   }
 
-  private commitProjectStateDocument(head: HeadRow, prepared: ReturnType<CollaborationStateDatabase["prepareProjectStateDocument"]>,
-    publishView?: (document: ProjectStateDocument) => void): MutationValue<ProjectStateDocument> {
+  private commitProjectStateDocument(head: HeadRow, prepared: ReturnType<CollaborationStateDatabase["prepareProjectStateDocument"]>): MutationValue<ProjectStateDocument> {
     const { prior, document, saved, json, unchanged, changes, execution, previousExecution, executionIds, experimentIds, timings } = prepared;
     const { projectId, name } = document;
     // The prepared bytes are immutable, but their CAS and invocation authority
@@ -17831,7 +17851,7 @@ export class CollaborationStateDatabase {
     if (current.version !== prior.version) projectStateError("STALE_STATE_VERSION", "Authoritative project document changed", {
       projectId, name, expectedVersion: prior.version, actualVersion: current.version });
     if (name === "serial.invocation" && saved !== null) this.assertSerialStateInvocation(saved);
-    if (unchanged) { publishView?.(prior); return { changed: false, value: prior }; }
+    if (unchanged) return { changed: false, value: prior };
     const previous = prior.value as ProjectState;
     if (name === "project.checkpoint" && (saved.archivedAt && !previous.archivedAt || saved.pauseRequest && !previous.pauseRequest ||
       saved.status !== previous.status && (["completed", "cancelled", "pausing", "cancelling", "paused"].includes(saved.status) ||
@@ -17854,12 +17874,6 @@ export class CollaborationStateDatabase {
           version: document.version, changes, executionIds, experimentIds,
           ...(execution && !isDeepStrictEqual(previousExecution, execution) ? { execution } : {}) } });
     } finally { timings.auditMs = performance.now() - auditStarted; }
-    // View publication is synchronous inside the same writer fence. A failed
-    // view write rolls this mutation back; readers still use the database.
-    if (publishView) {
-      const publishStarted = performance.now();
-      try { publishView(document); } finally { timings.publishMs = performance.now() - publishStarted; }
-    }
     return { changed: true, value: document };
   }
 

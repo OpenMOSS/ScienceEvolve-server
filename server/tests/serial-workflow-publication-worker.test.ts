@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -187,6 +188,25 @@ it.each(["view failure", "late session", "writer fence"] as const)("rolls back a
     expect(business(loaded)).toEqual(original);
   }
 });
+
+it("rejects a reader-blocked checkpoint on the real Worker without publishing or losing the other project's writer", async () => {
+  const f = await fixture(), db = f.resource.database, id = f.state.id;
+  const before = await db.projectStateDocument(id, "project.checkpoint"), events = await db.eventsAfter(id), lease = await db.writerLease();
+  const bytes = await fs.readFile(f.file), reader = new DatabaseSync(path.join(f.resource.root, "state.sqlite"), { readOnly: true });
+  try {
+    reader.exec("BEGIN"); reader.prepare("SELECT epoch FROM writer_service_owner").get();
+    f.state.turn++;
+    await expect(f.storage.saveState(f.state)).rejects.toMatchObject({ code: "ERR_SQLITE_ERROR", errcode: 5 });
+    expect(await db.projectStateDocument(id, "project.checkpoint")).toEqual(before);
+    expect(await fs.readFile(f.file)).toEqual(bytes);
+    expect((await fs.readdir(path.dirname(f.file))).filter(name => name.endsWith(".tmp"))).toEqual([]);
+    expect(await db.eventsAfter(id)).toEqual(events);
+    reader.exec("ROLLBACK");
+    await db.createProject({ projectId: "other-project", workflowRevision: 1, workflowSnapshot: {}, git: { enabled: false, status: "disabled" }, workerCapacity: 1 });
+    expect(await db.getProjectState("other-project")).toBeDefined(); expect(await db.writerLease()).toEqual(lease);
+    expect(await db.projectStateDocument(id, "project.checkpoint")).toEqual(before);
+  } finally { reader.close(); }
+}, 15_000);
 
 it("freezes the submitted turn before the asynchronous workflow check without losing a later live edit", async () => {
   const f = await fixture();
