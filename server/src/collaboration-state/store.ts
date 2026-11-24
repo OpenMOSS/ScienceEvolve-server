@@ -1540,6 +1540,18 @@ export class CollaborationStateDatabase {
     }
   }
 
+  private commitMutation(): void {
+    try { this.database.exec("COMMIT"); }
+    catch (error) {
+      const sqlite = error as { code?: string; errcode?: number } | null;
+      // Plain SQLITE_BUSY can leave this exact transaction open while a reader drains.
+      // Allow one more busy-timeout window; never rerun work or its publication callback.
+      if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 5 || !this.database.isTransaction) throw error;
+      this.assertLeaseHeld();
+      this.database.exec("COMMIT");
+    }
+  }
+
   private immediate<T>(work: () => T, diagnostics?: MutationDiagnostics): T {
     this.assertOpen();
     this.owner.assertHeld();
@@ -1557,7 +1569,7 @@ export class CollaborationStateDatabase {
       try { value = work(); } finally { workMs = performance.now() - workStarted; }
       this.assertLeaseHeld();
       const commitStarted = performance.now();
-      try { this.database.exec("COMMIT"); }
+      try { this.commitMutation(); }
       catch (error) { committed = null; throw writerCommitUnconfirmed(this.owner, error); }
       finally { commitMs = performance.now() - commitStarted; }
       committed = true;

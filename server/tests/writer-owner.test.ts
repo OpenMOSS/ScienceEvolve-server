@@ -231,6 +231,67 @@ it("retains the original SQLite FULL statement error and no partial event at a r
   f.database.assertWriterLeaseHeld(); expect(f.database.writerLease()).toEqual(owner);
 });
 
+it.each([true, false])("handles COMMIT BUSY in the original transaction only (reader releases: %s)", async release => {
+  const f = await fixture(), raw = Reflect.get(f.database, "database") as DatabaseSync;
+  const reader = new DatabaseSync(f.databasePath, { readOnly: true });
+  const original = raw.exec.bind(raw);
+  raw.exec("PRAGMA busy_timeout=5");
+  reader.exec("BEGIN"); reader.prepare("SELECT revision FROM project_heads").all();
+  let commits = 0, begins = 0, busy = 0;
+  const spy = vi.spyOn(raw, "exec").mockImplementation(sql => {
+    if (sql === "BEGIN IMMEDIATE") begins++;
+    if (sql === "COMMIT") commits++;
+    try { original(sql); } catch (error) {
+      if (sql === "COMMIT" && (error as { errcode?: number }).errcode === 5) {
+        busy++;
+        if (release) reader.exec("ROLLBACK");
+      }
+      throw error;
+    }
+  });
+  try {
+    const append = () => f.database.appendEvent({ projectId: "project", requestId: "commit-busy", type: "test.saved", payload: {} });
+    if (release) { expect(append().replay).toBe(false); f.database.assertWriterLeaseHeld(); }
+    else {
+      expect(append).toThrow(expect.objectContaining({ code: "WRITER_COMMIT_UNCONFIRMED", cause: expect.objectContaining({ errcode: 5 }) }));
+      expect(() => f.database.assertWriterAvailable()).toThrow();
+    }
+    expect({ begins, commits, busy }).toEqual({ begins: 1, commits: 2, busy: release ? 1 : 2 });
+    expect(raw.isTransaction).toBe(false);
+    expect(reader.prepare("SELECT count(*) AS n FROM project_events WHERE request_id='commit-busy'").get()?.n).toBe(release ? 1 : 0);
+  } finally { spy.mockRestore(); reader.close(); }
+});
+
+it("does not retry a busy COMMIT after writer availability is revoked", async () => {
+  const f = await fixture(), raw = Reflect.get(f.database, "database") as DatabaseSync;
+  const original = raw.exec.bind(raw); let commits = 0;
+  f.database.bindWriterAvailabilityCheck(() => { if (commits) throw new Error("writer revoked"); });
+  const spy = vi.spyOn(raw, "exec").mockImplementation(sql => {
+    if (sql === "COMMIT") { commits++; throw Object.assign(new Error("database is locked"), { code: "ERR_SQLITE_ERROR", errcode: 5 }); }
+    original(sql);
+  });
+  try {
+    expect(() => f.database.appendEvent({ projectId: "project", type: "late", payload: {} })).toThrow(expect.objectContaining({ code: "WRITER_COMMIT_UNCONFIRMED", cause: expect.objectContaining({ message: "writer revoked" }) }));
+    expect(commits).toBe(1);
+    expect(raw.isTransaction).toBe(false);
+    expect(raw.prepare("SELECT count(*) AS n FROM project_events WHERE event_type='late'").get()?.n).toBe(0);
+  } finally { spy.mockRestore(); }
+});
+
+it("does not retry COMMIT when BUSY is reported after the transaction ended", async () => {
+  const f = await fixture(), raw = Reflect.get(f.database, "database") as DatabaseSync;
+  const original = raw.exec.bind(raw); let commits = 0;
+  const spy = vi.spyOn(raw, "exec").mockImplementation(sql => {
+    original(sql);
+    if (sql === "COMMIT") { commits++; throw Object.assign(new Error("unconfirmed acknowledgement"), { code: "ERR_SQLITE_ERROR", errcode: 5 }); }
+  });
+  try {
+    expect(() => f.database.appendEvent({ projectId: "project", type: "unknown", payload: {} })).toThrow(expect.objectContaining({ code: "WRITER_COMMIT_UNCONFIRMED" }));
+    expect(commits).toBe(1);
+    expect(raw.prepare("SELECT count(*) AS n FROM project_events WHERE event_type='unknown'").get()?.n).toBe(1);
+  } finally { spy.mockRestore(); }
+});
+
 it("fences an unconfirmed COMMIT without replay or pretending a committed event rolled back", async () => {
   const f = await fixture(), raw = Reflect.get(f.database, "database") as DatabaseSync;
   const original = raw.exec.bind(raw); let commits = 0, elapsed = 0;
