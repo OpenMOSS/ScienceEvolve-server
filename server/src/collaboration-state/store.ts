@@ -12,7 +12,7 @@ import path from "node:path";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { WriterOwner, type WriterOwnerAttachment } from "./writer-owner.js";
-import { acquireOwnerEpoch, assertOwnerProtocol, initializeOwnerDatabase, writerCommitUnconfirmed } from "./owner-protocol.js";
+import { acquireOwnerEpoch, assertOwnerProtocol, beginWriterTransaction, initializeOwnerDatabase, writerCommitUnconfirmed } from "./owner-protocol.js";
 import { isDeepStrictEqual } from "node:util";
 import { ZodError } from "zod";
 import { deriveProjectRuntimeProjection } from "../project-runtime-projection.js";
@@ -1282,9 +1282,15 @@ function publishInitialView(publish?: (document: ProjectStateDocument) => void) 
 
 interface MutationDiagnostics {
   operation: string;
-  projectId: string;
+  projectId?: string;
   documentName?: string;
   timings?: Record<string, number>;
+}
+
+/** Only the dedicated database Worker waits for locks on behalf of its FIFO requests. */
+export interface WriterQueueContext {
+  operation?: string;
+  waitForLock(): void;
 }
 
 export class CollaborationStateDatabase {
@@ -1307,12 +1313,13 @@ export class CollaborationStateDatabase {
     },
     private readonly lease: WriterLeaseToken,
     private readonly owner: WriterOwner,
-    health: DatabaseHealth
+    health: DatabaseHealth,
+    private readonly writeQueue?: WriterQueueContext
   ) {
     this.health = health;
   }
 
-  static open(input: CollaborationStateOpenOptions): CollaborationStateDatabase {
+  static open(input: CollaborationStateOpenOptions, writeQueue?: WriterQueueContext): CollaborationStateDatabase {
     if (input.topology !== "single-host") {
       throw new CollaborationStateError(
         "UNSAFE_CONFIGURATION",
@@ -1411,16 +1418,16 @@ export class CollaborationStateDatabase {
       if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw new CollaborationStateError("UNSAFE_CONFIGURATION", "Writer acquisition time must be a nonnegative safe integer");
       if (fresh) {
         if (input.writerLease) throw new CollaborationStateError("WRITER_LEASE_STALE", "Cannot attach a token to a new writer database");
-        lease = initializeOwnerDatabase(database, owner, identity, nowMs);
+        lease = initializeOwnerDatabase(database, owner, identity, nowMs, writeQueue?.waitForLock);
       } else if (input.writerLease) {
         if (input.writerLease.serviceId !== serviceId || input.writerLease.instanceId !== instanceId || input.writerLease.hostId !== hostId)
           throw new CollaborationStateError("WRITER_LEASE_STALE", "Attached connection identity does not match the writer token");
         lease = assertOwnerProtocol(database, owner, input.writerLease);
       } else {
-        lease = acquireOwnerEpoch(database, owner, identity, nowMs);
+        lease = acquireOwnerEpoch(database, owner, identity, nowMs, writeQueue?.waitForLock);
       }
       const health = CollaborationStateDatabase.verifyPragmas(database, journal);
-      return new CollaborationStateDatabase(database, normalizedOptions, lease, owner, health);
+      return new CollaborationStateDatabase(database, normalizedOptions, lease, owner, health, writeQueue);
     } catch (error) {
       try { database.close(); owner.close(); }
       catch (cleanup) { throw new AggregateError([error, cleanup], "Writer startup failed and resource cleanup was not confirmed"); }
@@ -1568,7 +1575,8 @@ export class CollaborationStateDatabase {
       }
       console.warn("Collaboration SQLite lock contention", { timestamp: new Date(this.options.now()).toISOString(),
         phase, sqliteCode: sqlite.errcode, inTransaction: this.database.isTransaction, epoch: this.lease.epoch, writerPid: process.pid,
-        ...(diagnostics && { operation: diagnostics.operation, projectId: diagnostics.projectId, documentName: diagnostics.documentName }),
+        ...(diagnostics && { operation: diagnostics.operation }), ...(diagnostics?.projectId && { projectId: diagnostics.projectId }),
+        ...(diagnostics?.documentName && { documentName: diagnostics.documentName }),
         visibleFileLocks: locks, visibleFileLockCount: lockCount });
     } catch { /* Diagnostics cannot replace the SQLite error or change the writer outcome. */ }
   }
@@ -1587,18 +1595,23 @@ export class CollaborationStateDatabase {
     }
   }
 
-  private immediate<T>(work: () => T, diagnostics?: MutationDiagnostics, publishView?: (value: T) => void): T {
+  private immediate<T>(work: () => T, diagnostics?: MutationDiagnostics, publishView?: (value: T) => void, projectId?: string): T {
     this.assertOpen();
-    this.owner.assertHeld();
+    const queue = this.writeQueue;
+    if (!diagnostics && queue?.operation) diagnostics = { operation: queue.operation, ...(projectId && { projectId }) };
+    const begin = queue || publishView ? "BEGIN EXCLUSIVE" : "BEGIN IMMEDIATE";
     const started = performance.now();
     let beganAt: number | undefined;
     let committed: boolean | null = false;
     let began = false;
     let workMs = 0, commitMs = 0;
     try {
-      // In DELETE mode a reader can block the upgrade from RESERVED to EXCLUSIVE at COMMIT.
-      // For file publication, admit the write only after existing readers have drained.
-      this.database.exec(publishView ? "BEGIN EXCLUSIVE" : "BEGIN IMMEDIATE"); began = true;
+      // Queued writes obtain exclusivity before running SQL or invoking a publication callback.
+      beginWriterTransaction(this.database, this.owner, begin, queue && (error => {
+        this.reportLockContention(begin, error, diagnostics);
+        queue.waitForLock();
+      }));
+      began = true;
       beganAt = performance.now();
       this.assertLeaseHeld();
       const workStarted = performance.now();
@@ -1626,7 +1639,7 @@ export class CollaborationStateDatabase {
       return value;
     } catch (error) {
       if (began) this.rollbackAfterFailure();
-      else this.reportLockContention(publishView ? "BEGIN EXCLUSIVE" : "BEGIN IMMEDIATE", error, diagnostics);
+      else this.reportLockContention(begin, error, diagnostics);
       throw error;
     } finally {
       const durationMs = performance.now() - started;
@@ -1681,7 +1694,7 @@ export class CollaborationStateDatabase {
         throw new StaleProjectRevisionError(projectId, head.revision, actual);
       }
       return { value: mutation.value, revision: head.revision + 1 };
-    }, diagnostics, publishView && (result => publishView(result.value)));
+    }, diagnostics, publishView && (result => publishView(result.value)), projectId);
   }
 
   private isoNow(): string {
