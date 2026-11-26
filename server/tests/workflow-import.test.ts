@@ -27,6 +27,7 @@ function collaborationDocument(version: 2 | 3) {
   raw.agents = Object.fromEntries(Object.entries(raw.agents).filter(([name]) => selected.includes(name)));
   raw.orchestration.agents = raw.orchestration.agents.filter((agent) => selected.includes(agent.name));
   raw.orchestration.schemaVersion = version;
+  if (version === 2) delete raw.orchestration.scopedWorkflow;
   raw.orchestration.collaborations = [{
     id: "integration", displayName: "Integration", memberAgentIds: version === 3 ? ["idea"] : ["idea", "execution"], renamePolicy: "locked"
   }];
@@ -66,7 +67,9 @@ describe("SDK Workflow import", () => {
   it.each([2, 3] as const)("imports v%s collaboration references without normalizing SDK routes", (version) => {
     const raw = collaborationDocument(version);
     const imported = parse(raw);
-    expect(imported.orchestration).toEqual(raw.orchestration);
+    expect(imported.orchestration.schemaVersion).toBe(3);
+    expect(imported.orchestration.scopedWorkflow!.groups[0].workflow.nodes).toHaveLength(2);
+    expect(JSON.parse(imported.importSource.text).orchestration).toEqual(raw.orchestration);
     expect(imported.orchestration.routes.main).toEqual([{target: "integration", kind: "strong"}]);
     expect(() => normalizeAgentOrchestrationTemplate(imported.orchestration)).not.toThrow();
   });

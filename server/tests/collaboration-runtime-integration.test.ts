@@ -24,7 +24,7 @@ import { emptyProjectComputeUsage } from "../src/inspire-compute-usage.js";
 import { cloneAgentOrchestrationTemplate } from "../src/agent-orchestration.js";
 import { mainAgentOrchestrationDocument } from "../src/agent-orchestration-reconfiguration.js";
 import { credentialFreeAgentConfiguration } from "../src/scoped-agent-configuration.js";
-import { defaultAgentConfigs, mergeAgentConfigs, normalizeAgentOrchestrationTemplate, normalizeNewGitOrchestration } from "../src/validation.js";
+import { defaultAgentConfigs, mergeAgentConfigs, normalizeAgentOrchestrationTemplate } from "../src/validation.js";
 import {
   CollaborationRuntimeCoordinator,
   deriveProjectRuntimeProjection,
@@ -1041,7 +1041,7 @@ describe("CollaborationRuntimeCoordinator", () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "openfars-completed-stop-recovery-")); temporaryRoots.push(root);
     const storage = new ProjectStorage(root, new EventHub()); await storage.initialize();
     const state = projectState("prj_46464646464646464646464646464646");
-    state.orchestration = normalizeNewGitOrchestration(state.orchestration); state.formalStateProtocol = "project-state-v1";
+    state.orchestration = normalizeAgentOrchestrationTemplate(state.orchestration); state.formalStateProtocol = "project-state-v1";
     state.git = { enabled: true, provider: "github", status: "ready", repository: repositoryFact("stopped-history") };
     state.mainInvocationSeq = 7;
     state.status = "paused"; state.phase = "collaboration:user-cancelled";
@@ -1078,7 +1078,7 @@ describe("CollaborationRuntimeCoordinator", () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "openfars-main-response-replay-")); temporaryRoots.push(root);
     const storage = new ProjectStorage(root, new EventHub()); await storage.initialize();
     const state = projectState("prj_45454545454545454545454545454545");
-    state.orchestration = normalizeNewGitOrchestration(state.orchestration);
+    state.orchestration = normalizeAgentOrchestrationTemplate(state.orchestration);
     state.formalStateProtocol = "project-state-v1";
     state.git = { enabled: true, provider: "github", status: "ready", repository: repositoryFact("main-replay") };
     await storage.createProject(state);
@@ -1915,7 +1915,7 @@ describe("CollaborationRuntimeCoordinator", () => {
         input: { source: "input", target: "main" }, routes: { main: [] },
         decisionPlans: { main: state.orchestration.decisionPlans.main! },
         termination: { ...state.orchestration.termination, agent: "main" } };
-      if (scoped) state.orchestration = normalizeNewGitOrchestration(state.orchestration);
+      if (scoped) state.orchestration = normalizeAgentOrchestrationTemplate(state.orchestration);
       state.agents = { main: { ...state.agents.main, sessionPersistence: true } };
       await storage.createProject(state);
       let releaseOpen!: () => void; const openGate = new Promise<void>(resolve => { releaseOpen = resolve; });
@@ -2311,7 +2311,7 @@ describe("CollaborationRuntimeCoordinator", () => {
       input: { source: "input", target: "main" }, routes: { main: [] },
       decisionPlans: { main: state.orchestration.decisionPlans.main! },
       termination: { ...state.orchestration.termination, agent: "main" } };
-    if (scoped) state.orchestration = normalizeNewGitOrchestration(state.orchestration);
+    if (scoped) state.orchestration = normalizeAgentOrchestrationTemplate(state.orchestration);
     state.agents = { main: state.agents.main }; await storage.createProject(state);
     let nativeStarted = false;
     let markStarted!: () => void; const started = new Promise<void>(resolve => {
@@ -3268,7 +3268,7 @@ describe("CollaborationRuntimeCoordinator", () => {
       const storage = new ProjectStorage(root, new EventHub());
       await storage.initialize();
       const state = projectState("prj_33333333333333333333333333333333");
-      if (version === 3) state.orchestration = normalizeNewGitOrchestration(state.orchestration);
+      if (version === 3) state.orchestration = normalizeAgentOrchestrationTemplate(state.orchestration);
       state.status = "paused";
       state.phase = phase;
       state.lastError = "fixture requires an explicit recovery decision";
@@ -3388,7 +3388,7 @@ describe("CollaborationRuntimeCoordinator", () => {
     temporaryRoots.push(root);
     const storage = new ProjectStorage(root, new EventHub()); await storage.initialize();
     const state = projectState("prj_35353535353535353535353535353535");
-    if (version === 3) state.orchestration = normalizeNewGitOrchestration(state.orchestration);
+    if (version === 3) state.orchestration = normalizeAgentOrchestrationTemplate(state.orchestration);
     state.status = "running"; state.phase = "collaboration:running";
     state.agentSessionIds = { idea: "original-pausing-native-session" };
     state.agentSessions = { idea: { schemaVersion: 1, harnessId: "codex", adapterVersion: "4", generation: 0,
@@ -4694,7 +4694,7 @@ describe("CollaborationRuntimeCoordinator", () => {
       decisionPlans: { main: state.orchestration.decisionPlans.main! },
       routes: { main: [{ target: "finish", kind: "strong" }] },
       termination: { ...state.orchestration.termination, agent: "main", condition: "Main confirms completion" } };
-    if (version === 3) state.orchestration = normalizeNewGitOrchestration(state.orchestration);
+    if (version === 3) state.orchestration = normalizeAgentOrchestrationTemplate(state.orchestration);
     state.agents = { main: state.agents.main };
     const message = mode === "long" ? `Original requirement ${"retain the original task. ".repeat(220)} Full original ending.`
       : "Keep the original checker and task; this is an engineering clarification.";

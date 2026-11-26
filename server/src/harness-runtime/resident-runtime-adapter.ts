@@ -24,7 +24,6 @@ import { isDeepStrictEqual } from "node:util";
 import { isTerminalPushObservationScope } from "../internal/terminal-push-observation.js";
 import { isTerminalPushCoordinationScope } from "../internal/terminal-push-coordination.js";
 import { assertWorktreeClosingRequest } from "../internal/worktree-closing.js";
-import { collaborationSessionKey } from "../internal/shared/collaboration-session-key.js";
 import { CONTROL_DRAIN_TIMEOUT_MS, controlRequestTimeoutMs } from "../control-request-lifetime.js";
 import { redactTrace } from "../utils.js";
 import type { SiiMcpBinding } from "../sii-experiments.js";
@@ -1993,7 +1992,7 @@ function assertOpenInputAuthority(input: HarnessRuntimeResidentOpenInput): void 
   }
   const coordinatorScope = input.controlScope?.role === "receipt-coordinator" ? input.controlScope : undefined;
   if (coordination !== undefined || coordinatorScope !== undefined) {
-    const sessionKey = collaborationSessionKey(input.request.agent, context, input.request.project.orchestration.schemaVersion === 3);
+    const sessionKey = input.request.agent;
     if (!isTerminalPushCoordinationScope(coordination) ||
       !isDeepStrictEqual(coordination, coordinatorScope?.terminalPushCoordination) ||
       coordination.coordinatorEpoch !== coordinatorScope?.coordinatorEpoch ||

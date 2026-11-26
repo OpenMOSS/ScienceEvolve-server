@@ -5,7 +5,7 @@ import type {
   NodeRef
 } from "./types.js";
 import { workflowOuterNodeRefs } from "./agent-orchestration.js";
-import { normalizeAgentOrchestrationTemplate } from "./validation.js";
+import { workflowInputSchema, normalizeAgentOrchestrationTemplate } from "./validation.js";
 
 /** Explicit, opt-in migration of the old flat parallel group. It preserves
  * the old outer graph and supplies a direct parallel Input edge for every
@@ -14,7 +14,7 @@ export function upgradeLegacyFlatCollaborations(
   template: AgentOrchestrationTemplateV2,
   leaders: Readonly<Record<string, AgentId>>
 ): AgentOrchestrationTemplateV3 {
-  const legacy = normalizeAgentOrchestrationTemplate(template);
+  const legacy = workflowInputSchema.parse(template);
   if (legacy.schemaVersion !== 2) throw new Error("只能迁移 v2 扁平协作组");
   const rootAgentIds = workflowOuterNodeRefs(legacy)
     .filter((ref): ref is Extract<NodeRef, { kind: "agent" }> => ref.kind === "agent")

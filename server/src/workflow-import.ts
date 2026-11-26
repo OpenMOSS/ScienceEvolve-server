@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { agentConfigSchema, orchestrationShapeSchema } from "./validation.js";
+import { agentConfigSchema, normalizeAgentOrchestrationTemplate, orchestrationShapeSchema } from "./validation.js";
 import { skillDefinitionsSchema } from "./project-skills.js";
 import { mcpDefinitionsSchema } from "./project-mcp.js";
 import { workflowOuterNodeIds } from "./agent-orchestration.js";
@@ -81,7 +81,7 @@ export function parseWorkflowImport(input: unknown) {
   }));
   return {
     name: document.name ?? (source.filename.replace(/\.json$/i, "").trim() || "导入的 Workflow").slice(0, 160),
-    agents, orchestration: document.orchestration,
+    agents, orchestration: { ...normalizeAgentOrchestrationTemplate(document.orchestration), routes: document.orchestration.routes },
     skillDefinitions: document.skillDefinitions,
     mcpDefinitions: document.mcpDefinitions,
     importSource: { ...source, notices }

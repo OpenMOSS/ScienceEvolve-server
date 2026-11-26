@@ -57,6 +57,8 @@ describe("v3 scoped workflow configuration", () => {
 
   it("preserves the v2 graph and its legacy member projection", () => {
     const template = cloneAgentOrchestrationTemplate();
+    template.schemaVersion = 2;
+    delete template.scopedWorkflow;
     template.collaborations = [{ id: "G", displayName: "G", memberAgentIds: ["idea", "execution"], renamePolicy: "editable" }];
     template.routes.G = [{ target: "writing", kind: "strong" }];
     delete template.routes.idea;
@@ -66,13 +68,15 @@ describe("v3 scoped workflow configuration", () => {
     template.routes.main = [{ target: "G", kind: "weak" }, { target: "writing", kind: "weak" }, { target: "review", kind: "weak" }];
     template.input.target = "G";
     const normalized = normalizeAgentOrchestrationTemplate(template);
-    expect(normalized.schemaVersion).toBe(2);
+    expect(normalized.schemaVersion).toBe(3);
     expect(workflowOuterNodeIds(normalized)).not.toContain("idea");
     expect(workflowOuterNodeIds(normalized)).toContain("G");
   });
 
   it("migrates a flat group explicitly without adding formerly hidden members to the root", () => {
     const template = cloneAgentOrchestrationTemplate() as AgentOrchestrationTemplateV2;
+    template.schemaVersion = 2;
+    delete template.scopedWorkflow;
     template.collaborations = [{ id: "G", displayName: "G", memberAgentIds: ["idea", "execution"], renamePolicy: "editable" }];
     template.routes.G = [{ target: "writing", kind: "strong" }];
     delete template.routes.idea;

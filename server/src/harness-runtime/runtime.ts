@@ -17,7 +17,6 @@ import { publishAgentContextIndex } from "../agent-context-index.js";
 import type { AgentContextSource, AgentContextIndex } from "../agent-context-index.js";
 import { ContextIndexOrganizer, type ContextOrganizer } from "../context-index-organizer.js";
 import { agentContextWindow, fitContextInjection, contextReplacements, injectionBudget, injectionTarget } from "../context-injection-budget.js";
-import { collaborationSessionKey } from "../internal/shared/collaboration-session-key.js";
 import type {
   AgentActivitySignal,
   AgentConfig,
@@ -361,10 +360,7 @@ function adapterVisibleRequest(
   // Select the same binding as the collaboration builder and publication
   // callbacks before projecting it into the Adapter's single-Agent view.
   // A role's legacy ID alone cannot reconstruct its generation/createdAt.
-  const version = request.project.orchestration?.schemaVersion;
-  const sessionKey = request.executionContext && version === 2
-    ? collaborationSessionKey(request.agent, request.executionContext)
-    : request.agent;
+  const sessionKey = request.agent;
   const currentSessionId = request.project.agentSessionIds?.[sessionKey];
   const currentSession = request.project.agentSessions?.[sessionKey];
   const currentSessionMeta = request.project.agentSessionMeta?.[sessionKey];
@@ -1659,7 +1655,7 @@ export class HarnessRuntimeFacade implements AgentRunner, AdapterSmokeProbeRunne
         request.terminalPushCoordination.coordinatorEpoch !== context.coordinatorEpoch ||
         request.terminalPushCoordination.role === "main" && request.agent !== "main" ||
         request.project.status === "completed" || request.sessionContinuity !== "strict" ||
-        request.project.agentSessions?.[collaborationSessionKey(request.agent, context, request.project.orchestration.schemaVersion === 3)]?.durable !== true ||
+        request.project.agentSessions?.[request.agent]?.durable !== true ||
         request.terminalPushObservation !== undefined || request.terminalControlRepair !== undefined ||
         input.sameEpochReopen !== undefined || input.inputs?.workflowAuthoringPath !== undefined ||
         !isDeepStrictEqual(request.terminalPushCoordination, request.control?.terminalPushCoordination))) {

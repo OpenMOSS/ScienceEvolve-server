@@ -775,7 +775,8 @@ export const DEFAULT_AGENTS: AgentsConfig = {
 };
 
 export const DEFAULT_AGENT_ORCHESTRATION: AgentOrchestrationTemplate = {
-  schemaVersion: 2,
+  schemaVersion: 3,
+  scopedWorkflow: { schemaVersion: 1, rootAgentIds: ["main", "idea", "execution", "writing", "review"], groups: [] },
   agents: [
     { name: "main", template: "main" },
     { name: "idea", template: "idea" },
@@ -1193,7 +1194,8 @@ export function createBlankWorkflow(): {
   return {
     agents: { main },
     orchestration: {
-      schemaVersion: 2,
+      schemaVersion: 3,
+      scopedWorkflow: { schemaVersion: 1, rootAgentIds: ["main"], groups: [] },
       agents: [{ name: "main", template: "main" }],
       collaborations: [],
       input: { source: "input", target: "main" },

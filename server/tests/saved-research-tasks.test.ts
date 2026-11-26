@@ -4,13 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { SavedResearchTaskStore } from "../src/saved-research-tasks.js";
 import { cloneAgentOrchestrationTemplate } from "../src/agent-orchestration.js";
-import { mergeAgentConfigs, normalizeDraftAgentOrchestrationTemplate, normalizeNewGitOrchestration } from "../src/validation.js";
+import { mergeAgentConfigs, normalizeDraftAgentOrchestrationTemplate, normalizeAgentOrchestrationTemplate } from "../src/validation.js";
 
 const temporaryRoots: string[] = [];
 
 function groupedOrchestration() {
   const orchestration = cloneAgentOrchestrationTemplate();
   orchestration.schemaVersion = 2;
+  delete orchestration.scopedWorkflow;
   orchestration.collaborations = [{
     id: "delivery_group",
     displayName: "Delivery group",
@@ -75,13 +76,15 @@ describe("SavedResearchTaskStore", () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-large-team-")); temporaryRoots.push(root);
     const store = new SavedResearchTaskStore(root);
     let orchestration = cloneAgentOrchestrationTemplate();
+    orchestration.schemaVersion = 2;
+    delete orchestration.scopedWorkflow;
     for (let index = 0; index < 60; index += 1) {
       const name = `researcher_${index}`;
       orchestration.agents.push({ name, template: "general" });
       orchestration.routes[name] = [{ target: "main", kind: "strong" }];
       orchestration.decisionPlans[name] = "Return verified evidence to Main.";
     }
-    if (schemaVersion === 3) orchestration = normalizeNewGitOrchestration(orchestration);
+    if (schemaVersion === 3) orchestration = normalizeAgentOrchestrationTemplate(orchestration);
     const created = await store.create({ title: "Large research team", requirement: "Retain the complete configured team without a count cap.",
       orchestration, agents: mergeAgentConfigs(undefined, orchestration), git: { enabled: schemaVersion === 3 } });
     const reloaded = await new SavedResearchTaskStore(root).get(created.id);
@@ -112,7 +115,7 @@ describe("SavedResearchTaskStore", () => {
   it.each([false, true])("reloads and updates a v3 Git draft with nested groups %s", async (nested) => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-saved-tasks-v3-"));
     temporaryRoots.push(root);
-    let orchestration = normalizeNewGitOrchestration(cloneAgentOrchestrationTemplate());
+    let orchestration = normalizeAgentOrchestrationTemplate(cloneAgentOrchestrationTemplate());
     if (nested) {
       const strong = (target: string) => [{ target, kind: "strong" }];
       orchestration = normalizeDraftAgentOrchestrationTemplate({ ...orchestration,

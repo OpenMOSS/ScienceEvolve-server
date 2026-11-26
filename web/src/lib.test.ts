@@ -952,6 +952,9 @@ describe("API data normalization", () => {
   it("creates a blank workflow with one Main Agent", () => {
     const blank = createBlankWorkflow();
 
+    expect(blank.orchestration.scopedWorkflow).toEqual({ schemaVersion: 1, rootAgentIds: ["main"], groups: [] });
+    expect(normalizeAgentOrchestration(JSON.parse(JSON.stringify(blank.orchestration))).scopedWorkflow)
+      .toEqual(blank.orchestration.scopedWorkflow);
     expect(Object.keys(blank.agents)).toEqual(["main"]);
     expect(blank.orchestration.agents).toEqual([{ name: "main", template: "main" }]);
     expect(blank.orchestration.allowMainReconfiguration).toBe(false);

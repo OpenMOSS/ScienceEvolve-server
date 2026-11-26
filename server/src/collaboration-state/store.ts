@@ -11558,7 +11558,9 @@ export class CollaborationStateDatabase {
       const routeHasRequiredInput = input.action.tool !== "route_to_agent" ||
         Boolean(input.action.assignment?.trim()) ||
         input.tasklessRouteNodeIds?.includes(input.action.target) === true;
-      const targetValid = input.action.tool === "finish_task" || input.action.tool === "request_user"
+      const targetValid = input.action.tool === "publish_artifact"
+        ? !input.accepted && systemMain && JSON.parse(head.git_state_json).enabled === false
+        : input.action.tool === "finish_task" || input.action.tool === "request_user"
         ? true
         : input.action.tool === "complete_project"
         ? systemMain && input.canComplete && input.candidateNodeIds.includes("finish")
