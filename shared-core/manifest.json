@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "coreIdentity": "exact-source-v1",
-  "baselineSha256": "26fff3fbf0e35351a3575c6f69365f21c5e32877f1f7a61164e4ae1924313b6b",
+  "baselineSha256": "40bc7b16e791592104730f82a37a8d6cbf1904f8e47ef9354f1948e68c983cdb",
   "files": [
     {
       "id": "scripts/sync-shared-core.mjs",
@@ -392,8 +392,8 @@
       "kind": "source",
       "mainPath": "server/src/collaboration-runtime.ts",
       "sdkPath": "sdk/src/core/collaboration-runtime.ts",
-      "mainSha256": "0ca6fadd2ec3d0beece8a29c4c0b9b59e5033e584de5b010bb77d7124dfac119",
-      "sdkSha256": "0ca6fadd2ec3d0beece8a29c4c0b9b59e5033e584de5b010bb77d7124dfac119"
+      "mainSha256": "7e124b3bc1d32f00c672a46dcf7df340ad3729b31bdba3ca770fbd6ab27ab7ce",
+      "sdkSha256": "7e124b3bc1d32f00c672a46dcf7df340ad3729b31bdba3ca770fbd6ab27ab7ce"
     },
     {
       "id": "server/src/collaboration-state/contracts.ts",
@@ -2080,8 +2080,8 @@
       "kind": "test",
       "mainPath": "server/tests/collaboration-runtime-integration.test.ts",
       "sdkPath": "sdk/tests/main-core/collaboration-runtime-integration.test.ts",
-      "mainSha256": "daa8fe80f93c2f00e5b86e69a41d9c8ca5cdb5f96ba7b64848b360c071eadc10",
-      "sdkSha256": "99d7202f16596dc1564a4a46de6cce0fb440c203080230e1b81e2bf8c744cc09"
+      "mainSha256": "78cf6411cf3fcc0dd33471be3137335f00c6b52a4ae4779cfb6df338dfb0785d",
+      "sdkSha256": "7aa4bd46e78ad62d2f0eb5d1fc923198448f9e502b40c61dfd05172a9aa5dac5"
     },
     {
       "id": "server/tests/collaboration-state.test.ts",

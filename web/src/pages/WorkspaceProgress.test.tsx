@@ -3253,6 +3253,21 @@ describe("Workspace task progress", () => {
     );
   });
 
+  it("sends a new instruction to the retained Main decision after its reminders end", async () => {
+    const waiting: Project = { ...project, status: "interrupted", phase: "collaboration:main-route-required" };
+    vi.mocked(getProject).mockResolvedValue(waiting);
+    vi.mocked(addProjectUserInput).mockResolvedValue({ ...waiting, status: "queued" });
+    const user = userEvent.setup();
+    render(<WorkspacePage projectId={waiting.id} onBack={vi.fn()} />);
+    const banner = await screen.findByRole("region", { name: "Main 缺少下一步决定" });
+    expect(screen.queryByRole("region", { name: "用户介入请求" })).not.toBeInTheDocument();
+    await user.click(within(banner).getByRole("button", { name: "向 Main 补充指令" }));
+    await user.type(screen.getByLabelText("补充要求、调整方向或添加约束"), "继续原任务");
+    await user.click(screen.getByRole("button", { name: "提交给 main" }));
+    await waitFor(() => expect(addProjectUserInput).toHaveBeenCalledWith(waiting.id, "继续原任务",
+      { mode: "wait", requestId: expect.any(String) }));
+  });
+
   it("shows a Main intervention request and sends the user reply back to Main", async () => {
     const waiting: Project = {
       ...project,

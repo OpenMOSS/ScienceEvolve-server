@@ -3180,6 +3180,7 @@ export function WorkspacePage({
     }
     return projectRefreshRef.current.scheduler;
   }, [projectId, fetchProjectSnapshot]);
+  const mainDecisionRequired = project?.status === "interrupted" && project.phase === "collaboration:main-route-required";
   const projectUserInputMode = chosenInputMode ?? (project?.status === "running" && !project.archivedAt ? "chat" : "wait");
   const selectInputMode = (mode: typeof projectUserInputMode) => {
     chooseInputMode(mode);
@@ -3566,7 +3567,7 @@ export function WorkspacePage({
     );
     projectUserInputRequestId.current = requestId;
     try {
-      const updated = projectUserInputMode === "wait"
+      const updated = projectUserInputMode === "wait" && !mainDecisionRequired
         ? await addProjectUserInput(projectId, message)
         : await addProjectUserInput(projectId, message, {
             mode: projectUserInputMode,
@@ -3579,6 +3580,7 @@ export function WorkspacePage({
       setProjectUserInputNotice(
         projectUserInputMode === "chat" ? "消息已保存，可在对话记录中查看 Main 的接收状态和答复。" : restartsCompletedProject
           ? "需求已提交给 main，科研流程已重新启动；历史结果仍可查看。"
+          : mainDecisionRequired ? "指令已提交给 Main，原任务已排入调度。"
           : interruptingRunningAgent
             ? "需求已持久化，正在中断当前 Agent 并保存断点；完成后由 Main 接管。"
             : "需求已提交，当前 Agent 完成后将以包含该输入的新上下文重新启动，并将在下一次 main 调度时自动送达。"
@@ -3770,6 +3772,7 @@ export function WorkspacePage({
                     ? "消息发送给 Main，当前 Agent 继续工作。"
                     : projectUserInputMode === "interrupt"
                     ? "保存当前断点与部分输出后，由 Main 接管。"
+                    : mainDecisionRequired ? "补充指令将交给 Main 处理当前节点的下一步决定。"
                     : project.status === "completed"
                     ? "输入会保留在当前项目并由 main 重新启动科研流程。历史结果仍可查看，main 会根据新的需求重新安排工作。"
                     : project.status === "running" && project.currentAgent === SYSTEM_CONTROLLER_AGENT
@@ -3888,7 +3891,21 @@ export function WorkspacePage({
       {project.searchTree && <SearchTreePanel projectId={project.id} />}
       {Boolean(project.orchestration.gates?.length) && <WorkflowGateRuns runs={project.workflowGates ?? []} />}
 
-      {project.status === "interrupted" && !project.interruptionSnapshot && (
+      {mainDecisionRequired && (
+        <section className="checkpoint-recovery-banner" aria-label="Main 缺少下一步决定">
+          <AlertTriangle size={21} aria-hidden="true" />
+          <div>
+            <strong>Main 尚未提交下一步决定</strong>
+            <p>Main 已结束本轮，三次提醒后仍未派单、请求用户或提交其他决定。原任务已保留。</p>
+          </div>
+          <Button icon={<MessageSquareText size={16} />} onClick={event => {
+            interactionTrigger.current = event.currentTarget;
+            selectInputMode("wait");
+            setInteraction("request");
+          }}>向 Main 补充指令</Button>
+        </section>
+      )}
+      {project.status === "interrupted" && !mainDecisionRequired && !project.interruptionSnapshot && (
         <section className="checkpoint-recovery-banner" aria-label="项目断点恢复">
           <span className="checkpoint-recovery-icon">
             <RotateCcw size={21} />

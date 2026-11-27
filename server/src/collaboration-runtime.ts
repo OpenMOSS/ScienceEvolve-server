@@ -174,6 +174,11 @@ class TerminalPushObservationUnresolvedError extends ResidentRetainedWaitError {
 }
 class CoordinatorSubstitutedError extends Error {}
 class MainRouteRecoveryRequiredError extends Error {}
+class MainRouteDecisionRequiredError extends Error {
+  constructor(readonly nodeRunId: string, readonly candidates: readonly string[]) {
+    super(`Main 已结束本轮，原任务的 ${MAX_TASK_REPAIR_WAKEUPS} 次提醒已用尽，仍缺少下一步决定。可向 Main 补充指令，继续原任务。`);
+  }
+}
 type GroupContinuationOutcome = "progressed" | "idle" | "fault-paused";
 class ExecutionArtifactPublicationError extends Error {
   constructor(readonly artifactPath: string, readonly commitSha: string, cause: unknown) {
@@ -2430,6 +2435,12 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
           reopened: reopensCompletedProject
         }
       });
+      const continuesMainDecision = state.status === "interrupted" && state.phase === "collaboration:main-route-required";
+      if (continuesMainDecision) {
+        state.status = "queued";
+        state.phase = "collaboration:user-input";
+        state.lastError = undefined;
+      }
       if (reopensCompletedProject) {
         state.status = "queued";
         state.phase = "collaboration:reopened";
@@ -2440,7 +2451,7 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
       }
       await this.publishProjection(state, (await this.database().projectState(state.id)));
       await this.saveState(state);
-      if (reopensCompletedProject) {
+      if (reopensCompletedProject || continuesMainDecision) {
         this.scheduleProjectAfterSettlingRun(state);
       } else if (runningFence) {
         await this.pauseProjectLocked(state);
@@ -3678,6 +3689,22 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
         state.status = "retrying";
         state.phase = "collaboration:main-recovery-required";
         state.lastError = safeRuntimeError(error);
+        await this.saveState(state);
+        return;
+      }
+      if (error instanceof MainRouteDecisionRequiredError) {
+        await this.appendFailureAttempt(state, { scope: "scheduler", operation: `main-route.decision:${error.nodeRunId}`,
+          agentId: "main", nodeRunId: error.nodeRunId, error, errorCode: "MAIN_ROUTE_DECISION_MISSING",
+          retryable: false, startedAt: runStartedAt, metadata: { candidates: error.candidates } });
+        const currentRun = this.#runs.get(state.id);
+        if (await this.cancellationIsDurable(state.id) || state.pauseRequest ||
+          state.status === "queued" && currentRun && this.#runsWithAcceptedContinuation.has(currentRun)) return;
+        state.status = "interrupted";
+        state.phase = "collaboration:main-route-required";
+        state.interruptedAt = nowIso();
+        state.lastError = error.message;
+        finishWorkflowRecovery(state);
+        await this.publishProjection(state, await this.database().projectState(state.id));
         await this.saveState(state);
         return;
       }
@@ -11601,9 +11628,6 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
       if (queued?.type === "user.input.queued" && queued.payload.inputId === input.id &&
         (!latestAttempt || queued.seq > latestAttempt.seq)) { newUserRequest = true; break; }
     }
-    // A new explicit User request admits an ordinary Main turn. Re-reading
-    // that same queued input cannot renew the ended task's repair allowance.
-    if (!newUserRequest && (await this.database().mainRouteControlRepairCount(state.id, sourceNodeRunId)) >= MAX_TASK_REPAIR_WAKEUPS) return undefined;
     const recoverySeed = await this.database().residentRecoverySeed({
       projectId: state.id,
       scope: "main-route",
@@ -11636,6 +11660,12 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
         candidates,
         signal
       );
+    }
+    // New user input admits one ordinary turn. Restart alone cannot renew
+    // the original node's reminders, and cannot replace native stop recovery.
+    if (!newUserRequest && !recoverySeed &&
+      (await this.database().mainRouteControlRepairCount(state.id, sourceNodeRunId)) >= MAX_TASK_REPAIR_WAKEUPS) {
+      throw new MainRouteDecisionRequiredError(sourceNodeRunId, candidates);
     }
     try { await this.advanceTerminalPushObservations(state, signal); }
     catch (error) {
@@ -11799,9 +11829,9 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
     // A retained session can recall an old rejection as if it happened again;
     // its prose is not a live tool receipt and cannot replace an assigned MCP.
     const currentFormalTools = [
-      ...(routeCandidates.length ? ["route_to_agent"] : []),
+      ...(routeCandidates.some(target => target !== "finish" || allowFinishRoute) ? ["route_to_agent"] : []),
       ...(allowUserIntervention ? ["request_user"] : []),
-      ...(allowWorkflowReconfiguration ? ["apply_workflow"] : []),
+      ...(sourceIsMain && allowWorkflowReconfiguration ? ["apply_workflow"] : []),
       ...(canComplete ? ["complete_project"] : [])
     ];
     const managementToolInstructions = (taskCompleted = false) => [
@@ -11972,6 +12002,10 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
           activeRouteTurn = { inputId: `${turnInputId}:supervision:${step.attempt}`, invocationId: repairInvocationId,
             prompt: [assignment, `Continue the same management task. Remaining facts: ${step.remaining.join("; ")}.`,
               ...managementToolInstructions((await this.mainRouteTaskCompleted(state.id, sourceNodeRunId, attempt, turnInputId))),
+              ...(missing.includes("formal Main orchestration action") ? [
+                "To advance the Workflow, submit your next decision through a currently authorized tool. A text handoff or finish_task alone leaves the Workflow here.",
+                ...(allowUserIntervention ? ["If progress genuinely depends on a User decision, call request_user with the specific question and why the answer is needed."] : [])
+              ] : []),
               "Preserve accepted actions and actual tool results. Do what you can and return the existing result and actual limitations if anything remains.",
               ...(accepted.length ? [`Accepted actions: ${JSON.stringify(accepted.map(fact => fact.action))}.`] : [])
             ].join("\n\n") };
@@ -12111,7 +12145,12 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
     }
     const committed = await this.database().acceptedMainRouteActions({ projectId: state.id,
       nodeRunId: sourceNodeRunId, semanticInputHash: acceptedIdentity.semanticInputHash });
-    if (!committed.some(fact => fact.action.tool !== "select_display")) return undefined;
+    if (!committed.some(fact => fact.action.tool !== "select_display")) {
+      if ((await this.database().mainRouteControlRepairCount(state.id, sourceNodeRunId)) >= MAX_TASK_REPAIR_WAKEUPS) {
+        throw new MainRouteDecisionRequiredError(sourceNodeRunId, candidates);
+      }
+      return undefined;
+    }
     return this.finishMainRouteDecision({
       state,
       sourceNodeRunId,
