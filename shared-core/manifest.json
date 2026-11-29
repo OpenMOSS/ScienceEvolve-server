@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "coreIdentity": "exact-source-v1",
-  "baselineSha256": "64729e5cf4d98af2657092216d5219f9bf1821648b951164e0801dede25d624b",
+  "baselineSha256": "db8541b8c0987008cb81082df3ab3fc3374f19cad9a4e2b042e733927d0cda39",
   "files": [
     {
       "id": "scripts/sync-shared-core.mjs",
@@ -928,8 +928,8 @@
       "kind": "source",
       "mainPath": "server/src/harness-runtime/resident-native-driver.ts",
       "sdkPath": "sdk/src/core/harness-runtime/resident-native-driver.ts",
-      "mainSha256": "3a3b742cca39ec8d121af434a214df237b7543ad8fbcfb01f5cf2333b4563175",
-      "sdkSha256": "3a3b742cca39ec8d121af434a214df237b7543ad8fbcfb01f5cf2333b4563175"
+      "mainSha256": "830f1ded68dd9c98d09270811df111d6f1176b43d09f309a9f0358b38139604a",
+      "sdkSha256": "830f1ded68dd9c98d09270811df111d6f1176b43d09f309a9f0358b38139604a"
     },
     {
       "id": "server/src/harness-runtime/resident-runtime-adapter.ts",
@@ -2576,8 +2576,8 @@
       "kind": "test",
       "mainPath": "server/tests/resident-native-driver.test.ts",
       "sdkPath": "sdk/tests/main-core/resident-native-driver.test.ts",
-      "mainSha256": "75854687691f58beceb22cccca186f83e6835f8c02e1e38ae541074a78f72d02",
-      "sdkSha256": "17f4d1c829614beeae1eae94fc0bbe9d96b08a248d07037dc1fda8b23a54655c"
+      "mainSha256": "603d211b7e6c6bddb633d04676dacb79fefbf9cbf0015f78ffc2a1de80d0f578",
+      "sdkSha256": "0ded5a040c77e4f58820350962449ee54e665a94faa602abb6276f3a529d15a9"
     },
     {
       "id": "server/tests/scoped-agent-delivery-integrator.test.ts",

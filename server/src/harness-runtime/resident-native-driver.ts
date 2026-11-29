@@ -1724,6 +1724,14 @@ export function codexAppServerCodec<T extends ProtocolTurn = ResidentTurn>(optio
       const turnId = stringField(recordField(recordField(response, "result"), "turn"), "id", "Codex turn identity");
       activeTurnId = turnId; activeTurn = turn;
       await connection.notify(response, turn);
+      let handoff: string | undefined;
+      const readFinalMessage = (value: unknown) => {
+        const item = maybeRecord(value);
+        if (item?.type === "agentMessage" && item.phase !== "commentary") {
+          if (typeof item.text !== "string") throw driverError("Codex final agentMessage is missing its text");
+          handoff = item.text.trim() || undefined;
+        }
+      };
       let completed: Record<string, unknown>;
       for (;;) {
         const frame = await connection.next(() => true, "Codex turn event");
@@ -1778,6 +1786,7 @@ export function codexAppServerCodec<T extends ProtocolTurn = ResidentTurn>(optio
         }
         rememberSubagents(frame, threadId, turnId);
         await connection.notify(frame, turn);
+        if (frame.method === "item/completed" && params.turnId === turnId) readFinalMessage(params.item);
         if (liveInput && frame.method === "item/completed" && ["commandExecution", "mcpToolCall", "dynamicToolCall", "toolCall", "fileChange"].includes(String(maybeRecord(params.item)?.type))) {
           const notice = await liveInput.take();
           if (notice) {
@@ -1808,7 +1817,10 @@ export function codexAppServerCodec<T extends ProtocolTurn = ResidentTurn>(optio
         throw new NativeTurnFailedError(`Codex resident turn did not complete successfully${detail ? `: ${detail}` : ""}`);
       }
       completedTurnId = turnId;
-      return { handoff: extractAssistantText(nativeTurn) || "Codex turn completed.", threadId };
+      if (Array.isArray(nativeTurn.items)) {
+        for (const item of nativeTurn.items) readFinalMessage(item);
+      }
+      return { ...(handoff ? { handoff } : {}), threadId };
     },
     async close(connection) {
       if (!threadId) return;
