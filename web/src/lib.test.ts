@@ -470,6 +470,14 @@ describe("API data normalization", () => {
     )).toEqual(["main：必须选择全局网关"]);
   });
 
+  it("uses the installed Pi protocols to describe the gateway route", () => {
+    const gateway = { protocol: "responses", revision: 1, test: { status: "untested" } } as const;
+    const pi = { id: "pi", nativeProtocol: "chat-completions", supportedProtocols: ["chat-completions", "responses"] } as HarnessCatalogEntry;
+    expect(gatewayCombinationTestState(gateway, "pi", "model", [pi])).toMatchObject({ nativeProtocol: "responses", routeMode: "direct" });
+    expect(gatewayCombinationTestState(gateway, "pi", "model", [{ ...pi, supportedProtocols: ["chat-completions"] }]))
+      .toMatchObject({ nativeProtocol: "chat-completions", routeDirection: "chat-completions->responses" });
+  });
+
   it("shows an exact Harness route failure instead of a legacy direct pass or stale smoke", () => {
     const model = "nex-agi/Nex-N2-Pro";
     const gateway: GatewayRecord = {

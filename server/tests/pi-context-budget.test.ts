@@ -14,7 +14,7 @@ describe("pi native context budgets", () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), "openfars-pi-context-"));
     roots.push(home);
     await fs.writeFile(path.join(home, "settings.json"), JSON.stringify({ theme: "dark", compaction: { custom: "preserved" } }));
-    await preparePiSettings(home, "http://127.0.0.1:9000/v1", "model-a", window);
+    await preparePiSettings(home, "http://127.0.0.1:9000/v1", "model-a", window, "chat-completions");
     const settings = JSON.parse(await fs.readFile(path.join(home, "settings.json"), "utf8"));
     const models = JSON.parse(await fs.readFile(path.join(home, "models.json"), "utf8"));
     const model = models.providers.openfars.models[0];

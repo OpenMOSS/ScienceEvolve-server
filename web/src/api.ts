@@ -2002,6 +2002,8 @@ async function loadCatalog(): Promise<Catalog> {
             label: typeof harness.label === "string" ? harness.label : id,
             adapterVersion: typeof harness.adapterVersion === "string" ? harness.adapterVersion : "unknown",
             nativeProtocol: protocol,
+            ...(Array.isArray(harness.supportedProtocols)
+              ? { supportedProtocols: harness.supportedProtocols.filter(isAgentProtocol) } : {}),
             purposes,
             ...(harness.selectable === false || harness.userSelectable === false ? { selectable: false } : {}),
             ...(harness.default === true ? { default: true } : {}),

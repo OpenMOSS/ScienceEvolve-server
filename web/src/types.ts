@@ -467,6 +467,7 @@ export interface HarnessCatalogEntry {
   label: string;
   adapterVersion: string;
   nativeProtocol?: AgentProtocol;
+  supportedProtocols?: AgentProtocol[];
   purposes: Array<"workflow" | "explainer" | "probe">;
   /** False keeps a legacy Adapter addressable but hides it from new selections. */
   selectable?: boolean;

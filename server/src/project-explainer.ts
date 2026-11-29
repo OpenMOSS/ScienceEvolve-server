@@ -14,7 +14,7 @@ import type { SessionRef } from "./harness-runtime/contracts.js";
 import { HarnessRuntimeFacade } from "./harness-runtime/runtime.js";
 import { publishAgentContextIndex } from "./agent-context-index.js";
 import { validateContextOrganization, type ContextOrganizationJob, type ContextOrganizationResult } from "./context-index-organizer.js";
-import { HARNESS_ID_PATTERN } from "./harness-runtime/registry.js";
+import { HARNESS_ID_PATTERN, selectModelProtocol } from "./harness-runtime/registry.js";
 import { validateInputPath, type RecommendationAttachment } from "./project-input-uploads.js";
 import {
   ProjectExplainerConfigurationError,
@@ -475,8 +475,9 @@ export class ProjectExplainerService implements ProjectExplainerPort, ProjectExp
     let validationWarning: string | undefined;
     let nativeProtocol = config.nativeProtocol;
     let gatewayProtocol = config.gatewayProtocol;
+    let descriptor;
     try {
-      const descriptor = (await this.runtime.harnessCatalog()).find((entry) => entry.id === config.harness);
+      descriptor = (await this.runtime.harnessCatalog()).find((entry) => entry.id === config.harness);
       if (!descriptor) throw new Error(`未知 Harness：${config.harness}`);
       if (!descriptor.purposes.includes("explainer") || !descriptor.capabilities.readOnlyExplainer) {
         throw new Error(`${descriptor.label} 不支持只读 Project Explainer`);
@@ -495,6 +496,7 @@ export class ProjectExplainerService implements ProjectExplainerPort, ProjectExp
         if (!gateway) validationError = "Project Explainer 选择的全局网关不存在";
         else {
           gatewayProtocol = gateway.protocol;
+          if (descriptor) nativeProtocol = selectModelProtocol(descriptor, gatewayProtocol);
           try { await this.gatewayStore.assertAllowedNetworkTarget(gateway.url); }
           catch (error) { validationError = `所选网关网络目标校验失败：${error instanceof Error ? error.message : "域名解析失败"}`; }
           if (!validationError && !gateway.models.includes(config.model)) validationError = `所选网关未声明 model：${config.model}`;

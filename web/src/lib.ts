@@ -375,6 +375,10 @@ export function applyCatalogDefaultGatewayToNewAgents(
   return { ...next, ...configured };
 }
 
+export function gatewaySourceProtocol(harness?: HarnessCatalogEntry, target?: AgentProtocol) {
+  return target && harness?.supportedProtocols?.includes(target) ? target : harness?.nativeProtocol;
+}
+
 /**
  * Resolve the persisted probe result for one exact Harness/Gateway/model
  * combination. Direct probes may be shared by Harnesses that natively speak
@@ -390,8 +394,8 @@ export function gatewayCombinationTestState(
   reasoningOptionId ??= gateway.autoReasoning === false ? undefined : gateway.modelReasoning?.[model]?.defaultOptionId;
   const tests = gateway.tests?.length ? gateway.tests : [gateway.test];
   const catalogHarness = harnesses.find((entry) => entry.id === harness);
-  const nativeProtocol = catalogHarness?.nativeProtocol
-    ?? tests.find((test) => test.harness === harness)?.nativeProtocol;
+  const nativeProtocol = gatewaySourceProtocol(catalogHarness, gateway.protocol)
+    ?? tests.filter(test => test.harness === harness && test.protocol === gateway.protocol).at(-1)?.nativeProtocol;
   if (!nativeProtocol) {
     return { status: "untested", protocol: gateway.protocol, model, harness };
   }
@@ -662,7 +666,7 @@ export function agentRuntimeConfigurationWarnings(
       config.gatewayReasoningOption
     );
     if (combination.status === "passed") return migrationWarnings;
-    const nativeProtocol = harnesses.find((entry) => entry.id === harness)?.nativeProtocol;
+    const nativeProtocol = combination.nativeProtocol;
     const routeHint = nativeProtocol && nativeProtocol !== gateway.protocol
       ? `；尚未通过 ${protocolLabel(nativeProtocol)} → ${protocolLabel(gateway.protocol)} 协议路由探测`
       : "";

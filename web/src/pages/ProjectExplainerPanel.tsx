@@ -43,6 +43,7 @@ import { Button } from "../components/Common";
 import { cacheResource, readCachedResource } from "../resource-cache";
 import {
   gatewayCombinationTestState,
+  gatewaySourceProtocol,
   gatewayHarnessTestState,
   gatewayModelTestOptions,
   harnessOptionsForPurpose,
@@ -441,6 +442,7 @@ export function ProjectExplainerPanel({ projectId, active = true, onClose }: { p
     selectedHarnessId
   );
   const selectedHarness = harnessOptions.find((item) => item.id === selectedHarnessId);
+  const nativeProtocol = gatewaySourceProtocol(selectedHarness, selectedGateway?.protocol);
   const selectedHarnessCompatible = compatibleExplainerHarnesses.some(
     (item) => item.id === selectedHarnessId && item.available
   );
@@ -452,7 +454,7 @@ export function ProjectExplainerPanel({ projectId, active = true, onClose }: { p
     ?? runtimeConfig?.harness
     ?? "Project Explainer";
   const routeNeeded = Boolean(
-    selectedHarness?.nativeProtocol && selectedGateway && selectedHarness.nativeProtocol !== selectedGateway.protocol
+    nativeProtocol && selectedGateway && nativeProtocol !== selectedGateway.protocol
   );
   const modelSelectionError = selectedGateway && configDraft
     ? !configDraft.model.trim()
@@ -539,7 +541,7 @@ export function ProjectExplainerPanel({ projectId, active = true, onClose }: { p
           <strong>{activeHarnessLabel} · {runtimeConfig?.model || configDraft?.model || "未选择模型"}</strong>
           <small>
             {selectedGateway?.name || "未选择全局网关"} · {selectedGateway ? protocolLabel(selectedGateway.protocol) : "等待路由"}
-            {routeNeeded && selectedHarness?.nativeProtocol && selectedGateway ? ` · ${protocolLabel(selectedHarness.nativeProtocol)} → ${protocolLabel(selectedGateway.protocol)}` : ""}
+            {routeNeeded && nativeProtocol && selectedGateway ? ` · ${protocolLabel(nativeProtocol)} → ${protocolLabel(selectedGateway.protocol)}` : ""}
           </small>
         </div>
         {runtimeConfig?.validationWarning ? (
@@ -626,7 +628,7 @@ export function ProjectExplainerPanel({ projectId, active = true, onClose }: { p
                   })}
                 </select>
               </label>
-              <div className="project-explainer-derived-route" aria-live="polite"><span>网关协议与路由</span><strong>{selectedGateway ? protocolLabel(selectedGateway.protocol) : "选择网关后显示"}</strong><small>{routeNeeded && selectedHarness?.nativeProtocol && selectedGateway ? `自动路由：${protocolLabel(selectedHarness.nativeProtocol)} → ${protocolLabel(selectedGateway.protocol)}` : selectedGateway && selectedHarness?.nativeProtocol ? "直连" : selectedGateway ? "Harness 目录待确认" : "尚未推导"}</small>{combinationTestWarning && <small className="project-explainer-config-warning" role="status">{combinationTestWarning}</small>}</div>
+              <div className="project-explainer-derived-route" aria-live="polite"><span>网关协议与路由</span><strong>{selectedGateway ? protocolLabel(selectedGateway.protocol) : "选择网关后显示"}</strong><small>{routeNeeded && nativeProtocol && selectedGateway ? `自动路由：${protocolLabel(nativeProtocol)} → ${protocolLabel(selectedGateway.protocol)}` : selectedGateway && nativeProtocol ? "同协议转发" : selectedGateway ? "Harness 目录待确认" : "尚未推导"}</small>{combinationTestWarning && <small className="project-explainer-config-warning" role="status">{combinationTestWarning}</small>}</div>
               <label>
                 <span>Model</span>
                 {selectedGateway ? (
@@ -665,7 +667,7 @@ export function ProjectExplainerPanel({ projectId, active = true, onClose }: { p
                 {failedModelOptions.length > 0 && <small className="project-explainer-config-warning">以下 model 验证失败，仍可选择并使用：{failedModelOptions.map(({ model, test }) => `${model}${test.error ? `（${test.error}）` : ""}`).join("；")}</small>}
               </label>
             </div>
-            {routeNeeded && selectedHarness?.nativeProtocol && (
+            {routeNeeded && nativeProtocol && (
               <span className="project-explainer-route-notice">
                 已根据所选 harness 和网关协议自动启用本地路由；可直接保存并尝试运行。
               </span>
