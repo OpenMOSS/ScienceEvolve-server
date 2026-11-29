@@ -2153,11 +2153,8 @@ export function piRpcCodec(options: {
           }
           if (retryAttempt) throw driverError("Pi retry completed without auto_retry_end evidence");
           turnComplete = true;
-          return {
-            handoff: typeof data.text === "string" && data.text.trim()
-              ? data.text : extractAssistantText(assistant) || "Pi turn completed.",
-            threadId: session.nativeId
-          };
+          const handoff = typeof data.text === "string" && data.text.trim() ? data.text : extractAssistantText(assistant);
+          return { ...(handoff ? { handoff } : {}), threadId: session.nativeId };
         }
         if (typeof frame.type !== "string" || !PI_TURN_FRAME_TYPES.has(frame.type)) {
           throw driverError("Pi emitted an unknown or out-of-turn frame");
@@ -2474,7 +2471,7 @@ export function dshSdkCodec(options: {
             try { assertDshTurnCompleted(data); }
             catch (error) { throw new NativeTurnFailedError(error instanceof Error ? error.message : "DSH native turn failed"); }
           }
-          if (event.type === "assistant/message") handoff = extractAssistantText(event) || handoff;
+          if (event.type === "assistant/message") handoff = extractAssistantText(event);
           await connection.notify(frame, turn);
           continue;
         }
@@ -2486,7 +2483,7 @@ export function dshSdkCodec(options: {
         if (params.status === "idle" && running) {
           completionState.sawIdle = true;
           await connection.notify(frame, turn);
-          return { handoff: handoff || "DSH turn completed.", threadId: session.nativeId };
+          return { ...(handoff ? { handoff } : {}), threadId: session.nativeId };
         }
         throw driverError("DSH returned an invalid resident session status");
       }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "coreIdentity": "exact-source-v1",
-  "baselineSha256": "4bfd9945b8bd21de21e03d6a2c096fbb125d11e8ff6052e25044cf4757e1b453",
+  "baselineSha256": "84fa607abff590b17563c875a1ddb3f1dc42c169eb73f526a7dc24b5990485a8",
   "files": [
     {
       "id": "scripts/sync-shared-core.mjs",
@@ -928,16 +928,16 @@
       "kind": "source",
       "mainPath": "server/src/harness-runtime/resident-native-driver.ts",
       "sdkPath": "sdk/src/core/harness-runtime/resident-native-driver.ts",
-      "mainSha256": "830f1ded68dd9c98d09270811df111d6f1176b43d09f309a9f0358b38139604a",
-      "sdkSha256": "830f1ded68dd9c98d09270811df111d6f1176b43d09f309a9f0358b38139604a"
+      "mainSha256": "515b3f4a91aa3ba6eedc7da9c4cf6500764dcdc351669f8460a71ae418d91bca",
+      "sdkSha256": "515b3f4a91aa3ba6eedc7da9c4cf6500764dcdc351669f8460a71ae418d91bca"
     },
     {
       "id": "server/src/harness-runtime/resident-runtime-adapter.ts",
       "kind": "source",
       "mainPath": "server/src/harness-runtime/resident-runtime-adapter.ts",
       "sdkPath": "sdk/src/core/harness-runtime/resident-runtime-adapter.ts",
-      "mainSha256": "de0829f62d8646436fd18b65cc6c626d06a5efe9d0939f26063479a189a48b7c",
-      "sdkSha256": "de0829f62d8646436fd18b65cc6c626d06a5efe9d0939f26063479a189a48b7c"
+      "mainSha256": "5f2083854eff889dfe06d900ef2b395ad498236a8c196fedd689bd9b52954211",
+      "sdkSha256": "5f2083854eff889dfe06d900ef2b395ad498236a8c196fedd689bd9b52954211"
     },
     {
       "id": "server/src/harness-runtime/runtime-support.ts",
@@ -952,8 +952,8 @@
       "kind": "source",
       "mainPath": "server/src/harness-runtime/runtime.ts",
       "sdkPath": "sdk/src/core/harness-runtime/runtime.ts",
-      "mainSha256": "0ea0a2df8ec61c30754128a269b6c30b49c53040c38f25cd9a637934b7bad89b",
-      "sdkSha256": "0ea0a2df8ec61c30754128a269b6c30b49c53040c38f25cd9a637934b7bad89b"
+      "mainSha256": "49b3abdaf6ada3fc132ca0ec4e31ab0140ef9645cab4d7366985781b320af7d1",
+      "sdkSha256": "49b3abdaf6ada3fc132ca0ec4e31ab0140ef9645cab4d7366985781b320af7d1"
     },
     {
       "id": "server/src/harness-runtime/selected-skills.ts",
@@ -2552,8 +2552,8 @@
       "kind": "test",
       "mainPath": "server/tests/resident-adapter-factory.test.ts",
       "sdkPath": "sdk/tests/main-core/resident-adapter-factory.test.ts",
-      "mainSha256": "3e3891adee536457dd996b3e52c4fcdfe013b596229e21749535970b7a2d7fec",
-      "sdkSha256": "4123d2849d3d25dfa4975fb911d3e83db71b744eadd5b0e749297a261f94d0dd"
+      "mainSha256": "6eee0098fa6ad14d48cf74b528e4a3f040e72f32a8ac221c961e1464dc3f795c",
+      "sdkSha256": "f4cc45c0a096c3fead666aa865cdcdb823cda728945a71621ae651682fd6bcca"
     },
     {
       "id": "server/tests/resident-initialization-quiet.test.ts",

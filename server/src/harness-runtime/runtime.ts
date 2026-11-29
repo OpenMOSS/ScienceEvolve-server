@@ -1315,7 +1315,8 @@ function validControlCollaborationScope(
 function validateAdapterResult(
   value: AgentRunResult,
   request: AgentRunRequest,
-  descriptor: HarnessDescriptor
+  descriptor: HarnessDescriptor,
+  allowMissingHandoff = false
 ): AgentRunResult {
   if ((request.worktreeClosing !== undefined || request.control?.worktreeClosing !== undefined) &&
     (!isWorktreeClosingScope(request.worktreeClosing, request.agent) ||
@@ -1348,8 +1349,9 @@ function validateAdapterResult(
     }
   }
   const handoff = value.handoff;
-  if (typeof handoff !== "string" || !handoff.trim() || handoff.length > HANDOFF_CHARACTER_LIMIT ||
-    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(handoff)) {
+  if (!(allowMissingHandoff && handoff === undefined) &&
+    (typeof handoff !== "string" || !handoff.trim() || handoff.length > HANDOFF_CHARACTER_LIMIT ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(handoff))) {
     throw new HarnessRuntimeError(
       "HARNESS_CONTRACT_VIOLATION",
       `${descriptor.label} returned an invalid natural-language handoff`,
@@ -1415,7 +1417,7 @@ function validateAdapterResult(
     }
     callIds.add(callId);
   }
-  return { ...value, handoff: handoff.trim(), ...(actions.length ? { controlActions: actions } : {}) };
+  return { ...value, ...(handoff !== undefined ? { handoff: handoff.trim() } : {}), ...(actions.length ? { controlActions: actions } : {}) };
 }
 
 /** The only orchestration-facing execution entry point. It never falls back. */
@@ -1626,7 +1628,7 @@ export class HarnessRuntimeFacade implements AgentRunner, AdapterSmokeProbeRunne
       );
     }
     const adapter = this.registry.adapter(harnessId, "workflow");
-    return validateAdapterResult(value, request, adapter.descriptor);
+    return validateAdapterResult(value, request, adapter.descriptor, true);
   }
 
   /**
