@@ -1,3 +1,4 @@
+import { codexAppServerFixture } from "./helpers/codex-app-server-fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -34,14 +35,18 @@ if (process.argv[2] === "debug" && process.argv[3] === "models") {
 }
 import fs from "node:fs";
 const args = process.argv.slice(2);
-const resumed = args.includes("resume");
-const requestedThread = resumed ? args.at(-2) : "";
 const mode = ${JSON.stringify(mode)};
-const emittedThread = mode === "resume-mismatch" && resumed
-  ? "thread-unexpected"
-  : "thread-official-replacement";
-let prompt = "";
-for await (const chunk of process.stdin) prompt += chunk;
+${codexAppServerFixture}
+const prompt = await openCodexTurn("thread-official-replacement", open => {
+  const resumed = open.method === "thread/resume";
+  const requestedThread = open.params.threadId;
+  const emittedThread = mode === "resume-mismatch" && resumed ? "thread-unexpected" : mode === "missing" ? null : "thread-official-replacement";
+  if (mode === "resume-mismatch" || mode === "missing") fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify({
+    resumed, requestedThread, emittedThread, codexHome: process.env.CODEX_HOME
+  }) + "\\n");
+  return emittedThread;
+});
+const resumed = rpcOpen.method === "thread/resume", requestedThread = rpcOpen.params.threadId, emittedThread = rpcThread;
 const lineValue = (prefix, suffix) => {
   const line = prompt.split("\\n").find((value) => value.startsWith(prefix));
   if (!line) return "";
@@ -77,9 +82,6 @@ fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify({
   matplotlibBackend: process.env.MPLBACKEND ?? null,
   pid: process.pid
 }) + "\\n");
-if (mode !== "missing") {
-  console.log(JSON.stringify({ type: "thread.started", thread_id: emittedThread }));
-}
 if (mode === "malformed-hang") {
   process.stdout.write('{"type":"turn.started" broken}\\n');
   setTimeout(() => {
@@ -92,15 +94,9 @@ if (mode === "malformed-hang") {
   }, 250);
   setTimeout(() => process.exit(0), 1000);
 } else if (mode === "starts-then-fails") {
-  console.log(JSON.stringify({ type: "turn.started" }));
-  process.exitCode = 7;
+  process.exit(7);
 } else {
-  console.log(JSON.stringify({ type: "turn.started" }));
-  console.log(JSON.stringify({
-    type: "item.completed",
-    item: { type: "agent_message", text: "Codex fixture complete." }
-  }));
-  console.log(JSON.stringify({ type: "turn.completed" }));
+  await completeCodexTurn([{ id: "answer", type: "agentMessage", text: "Codex fixture complete." }]);
 }
 `,
     { encoding: "utf8", mode: 0o700 }
@@ -324,8 +320,8 @@ describe("Codex Adapter durable session identity", () => {
       () => undefined,
       new AbortController().signal
     )).rejects.toMatchObject({
-      code: "HARNESS_EVENT_STREAM_FAILED",
-      safeMessage: "Invalid official JSON event"
+      code: "HARNESS_CONTRACT_VIOLATION",
+      safeMessage: "Resident native protocol emitted malformed JSON"
     });
 
     await new Promise((resolve) => setTimeout(resolve, 400));

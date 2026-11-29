@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "coreIdentity": "exact-source-v1",
-  "baselineSha256": "ab59fe9f08291cdab781e83636c12d1db570cbe7c2efa7b469284ac1283f8758",
+  "baselineSha256": "64729e5cf4d98af2657092216d5219f9bf1821648b951164e0801dede25d624b",
   "files": [
     {
       "id": "scripts/sync-shared-core.mjs",
@@ -240,8 +240,8 @@
       "kind": "source",
       "mainPath": "server/src/codex-runner.ts",
       "sdkPath": "sdk/src/core/codex-runner.ts",
-      "mainSha256": "8d1f426f2add8d7e39538be627c8072bffe521bc7065e3bd9027c642e6512c2e",
-      "sdkSha256": "8d1f426f2add8d7e39538be627c8072bffe521bc7065e3bd9027c642e6512c2e"
+      "mainSha256": "28a961f91e0da34a832600448d6bd50f765bf18aadb4b0bb6151acacd00fbefc",
+      "sdkSha256": "28a961f91e0da34a832600448d6bd50f765bf18aadb4b0bb6151acacd00fbefc"
     },
     {
       "id": "server/src/collaboration-dissolution.ts",
@@ -688,16 +688,16 @@
       "kind": "source",
       "mainPath": "server/src/harness-runtime/adapters/codex-event-mapper.ts",
       "sdkPath": "sdk/src/core/harness-runtime/adapters/codex-event-mapper.ts",
-      "mainSha256": "d49d2a7ad8b23365eef573f21665a5eec76c9173e39b96087a5f122e9b9f14fc",
-      "sdkSha256": "d49d2a7ad8b23365eef573f21665a5eec76c9173e39b96087a5f122e9b9f14fc"
+      "mainSha256": "1353ed59c4ab9004482fb4a6254b197282fed6221198e71708ab78125b55a5c4",
+      "sdkSha256": "1353ed59c4ab9004482fb4a6254b197282fed6221198e71708ab78125b55a5c4"
     },
     {
       "id": "server/src/harness-runtime/adapters/codex-native-input-history.ts",
       "kind": "source",
       "mainPath": "server/src/harness-runtime/adapters/codex-native-input-history.ts",
       "sdkPath": "sdk/src/core/harness-runtime/adapters/codex-native-input-history.ts",
-      "mainSha256": "12d1161b490a5de7295c4311ef138a7a9b36243641fa2ff7019bac8a6921b35f",
-      "sdkSha256": "12d1161b490a5de7295c4311ef138a7a9b36243641fa2ff7019bac8a6921b35f"
+      "mainSha256": "c5d5db3a92369769e2dc1f164a758f00325a64062c2a00fff66232cb22d799a2",
+      "sdkSha256": "c5d5db3a92369769e2dc1f164a758f00325a64062c2a00fff66232cb22d799a2"
     },
     {
       "id": "server/src/harness-runtime/adapters/dsh-adapter.ts",
@@ -928,8 +928,8 @@
       "kind": "source",
       "mainPath": "server/src/harness-runtime/resident-native-driver.ts",
       "sdkPath": "sdk/src/core/harness-runtime/resident-native-driver.ts",
-      "mainSha256": "2cdd9aa6fc24020d130f4b1feab5a23ab12c740542f7fdb4265cd1335eb510af",
-      "sdkSha256": "2cdd9aa6fc24020d130f4b1feab5a23ab12c740542f7fdb4265cd1335eb510af"
+      "mainSha256": "3a3b742cca39ec8d121af434a214df237b7543ad8fbcfb01f5cf2333b4563175",
+      "sdkSha256": "3a3b742cca39ec8d121af434a214df237b7543ad8fbcfb01f5cf2333b4563175"
     },
     {
       "id": "server/src/harness-runtime/resident-runtime-adapter.ts",
@@ -1984,8 +1984,8 @@
       "kind": "test",
       "mainPath": "server/tests/builtin-adapters.test.ts",
       "sdkPath": "sdk/tests/main-core/builtin-adapters.test.ts",
-      "mainSha256": "7cdee543bb821b76b9f9c4aba940307156ef50e26da123a80f834197392a745f",
-      "sdkSha256": "a67f255fd289066fd26190b33e68ef1271e1a05df2d48f3e73f113461e72a2fb"
+      "mainSha256": "f6e22dfc1eb878cc71e45be51ae9c45cbf1a29496496c47b6a1f311f93711c4e",
+      "sdkSha256": "8811e40163bfce32d7b7486d46b633bb60936dfe20e5c893cd67d410108ae7f4"
     },
     {
       "id": "server/tests/codex-gateway-model-catalog.test.ts",
@@ -2000,16 +2000,16 @@
       "kind": "test",
       "mainPath": "server/tests/codex-native-input-history.test.ts",
       "sdkPath": "sdk/tests/main-core/codex-native-input-history.test.ts",
-      "mainSha256": "2c99f485d1e9d915c04575178438fafff229967fec7b99e8eba8f468a904fd75",
-      "sdkSha256": "dac48908bb9588bbebf6c4853cd29a7455aff9caa6fc54ba99db77be23e2a8d5"
+      "mainSha256": "af3e09899035d5ea589fd7a5a451ac2c751e5fe437e0e5169edd0e7d6db5c946",
+      "sdkSha256": "fbd6a30ad81d56f7a64cf8c56db0dcc5c409eb04bf8050b196595349f9c1388d"
     },
     {
       "id": "server/tests/codex-runner.test.ts",
       "kind": "test",
       "mainPath": "server/tests/codex-runner.test.ts",
       "sdkPath": "sdk/tests/main-core/codex-runner.test.ts",
-      "mainSha256": "d14aea67f64c477ce43561d442ffdf66fdb2956268f0468c7c1614cbf3dc1898",
-      "sdkSha256": "3784a0a7eb48a8fa09f9f7e6b6dcb80fc746fde9c71683201fecb69aef74cc5e"
+      "mainSha256": "7acf4ca9230b08ec5c90fdd4e8d773a81db177609f8857e256037f6c94c7cdaa",
+      "sdkSha256": "ce9205561823d75ba8735605abd458de74420574903e6abaed0d2e18c5e634a2"
     },
     {
       "id": "server/tests/collaboration-database-worker.test.ts",
@@ -2266,6 +2266,14 @@
       "sdkPath": "sdk/tests/main-core/helpers/agent-git-native-fixture.ts",
       "mainSha256": "d2f581de7ebe0198d0ec45c6c5c4a24e66b3f4ba13f7b4a754b4be9689f4390c",
       "sdkSha256": "764e37d015beee8b78466fbc52621f36f94e0b9d3999879d6e4c239253990c3c"
+    },
+    {
+      "id": "server/tests/helpers/codex-app-server-fixture.ts",
+      "kind": "test",
+      "mainPath": "server/tests/helpers/codex-app-server-fixture.ts",
+      "sdkPath": "sdk/tests/main-core/helpers/codex-app-server-fixture.ts",
+      "mainSha256": "4d1440be052e791ba52380aaa560590a3d4c9b008f0813390de6004a1adba363",
+      "sdkSha256": "4d1440be052e791ba52380aaa560590a3d4c9b008f0813390de6004a1adba363"
     },
     {
       "id": "server/tests/helpers/legacy-writer-fixture.ts",
@@ -2712,8 +2720,8 @@
       "kind": "test",
       "mainPath": "server/tests/serial-workflow-native-input.test.ts",
       "sdkPath": "sdk/tests/main-core/serial-workflow-native-input.test.ts",
-      "mainSha256": "c0118b4438eba89487c95cbbed774bf9b16668e30dc6a80a3da8e073386acd3f",
-      "sdkSha256": "97b96d513aa43d1aaff0c7e6601bdb995b398ac892d25d43a459577fccc161f3"
+      "mainSha256": "125c3fde6bfe113287cd05e19e891e30e7a1b6ac3b70b8a61544f8b6c3935b4e",
+      "sdkSha256": "2027c852cbcd81b5787a7ec89dc491f11f7740cd564d14a715db609c1dfdb33c"
     },
     {
       "id": "server/tests/session-coordinator.test.ts",
