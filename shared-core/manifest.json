@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "coreIdentity": "exact-source-v1",
-  "baselineSha256": "db8541b8c0987008cb81082df3ab3fc3374f19cad9a4e2b042e733927d0cda39",
+  "baselineSha256": "4bfd9945b8bd21de21e03d6a2c096fbb125d11e8ff6052e25044cf4757e1b453",
   "files": [
     {
       "id": "scripts/sync-shared-core.mjs",
@@ -408,8 +408,8 @@
       "kind": "source",
       "mainPath": "server/src/collaboration-state/database-worker.ts",
       "sdkPath": "sdk/src/core/collaboration-state/database-worker.ts",
-      "mainSha256": "651a1aea0ac473a33aee42df16d44f86e197dc41e5b4526623f46e0367ac780e",
-      "sdkSha256": "651a1aea0ac473a33aee42df16d44f86e197dc41e5b4526623f46e0367ac780e"
+      "mainSha256": "ccee8cb9894db42437a9eb2e6b1ad61f2ca0296794b6aa72e3ff190976eab52d",
+      "sdkSha256": "ccee8cb9894db42437a9eb2e6b1ad61f2ca0296794b6aa72e3ff190976eab52d"
     },
     {
       "id": "server/src/collaboration-state/errors.ts",
@@ -448,8 +448,8 @@
       "kind": "source",
       "mainPath": "server/src/collaboration-state/owner-protocol.ts",
       "sdkPath": "sdk/src/core/collaboration-state/owner-protocol.ts",
-      "mainSha256": "4fe4708ec8ca9c177f2c7b5a89753f4b4eb8980001bef38813467ac48216208c",
-      "sdkSha256": "4fe4708ec8ca9c177f2c7b5a89753f4b4eb8980001bef38813467ac48216208c"
+      "mainSha256": "8aabbf06d979c1f9ba871ca8575f810f6fe17d432487ae9399155014f252e81e",
+      "sdkSha256": "8aabbf06d979c1f9ba871ca8575f810f6fe17d432487ae9399155014f252e81e"
     },
     {
       "id": "server/src/collaboration-state/restore-writer.ts",
@@ -480,8 +480,8 @@
       "kind": "source",
       "mainPath": "server/src/collaboration-state/store.ts",
       "sdkPath": "sdk/src/core/collaboration-state/store.ts",
-      "mainSha256": "08287c4461941d246b6e1c2d49d08820946c44b086cbf55490ecf68c88fbe42b",
-      "sdkSha256": "08287c4461941d246b6e1c2d49d08820946c44b086cbf55490ecf68c88fbe42b"
+      "mainSha256": "4eacb185339d7390cfa5212037806005604ebbdf24c3ae3017cdcdf282bb7650",
+      "sdkSha256": "4eacb185339d7390cfa5212037806005604ebbdf24c3ae3017cdcdf282bb7650"
     },
     {
       "id": "server/src/collaboration-state/upgrade-writer.ts",
@@ -2016,8 +2016,8 @@
       "kind": "test",
       "mainPath": "server/tests/collaboration-database-worker.test.ts",
       "sdkPath": "sdk/tests/main-core/collaboration-database-worker.test.ts",
-      "mainSha256": "c4af825f7bc575406efb0accf423bca882cd926e830db3541781124f03d53d90",
-      "sdkSha256": "d34d945243093516828e729956e3fd28192b6e1303495852dcbe8795b02a62a3"
+      "mainSha256": "23963e283f1fe80a2777e4772ac028b36f97121c75d8ed2bd2a657f41ff5bf96",
+      "sdkSha256": "c83ffdad47632c48c3de91b7ed825c28f8ec2c0cc8bfaf462d1b5506bf8f7753"
     },
     {
       "id": "server/tests/collaboration-dispatcher-rejection.test.ts",
@@ -2480,8 +2480,8 @@
       "kind": "test",
       "mainPath": "server/tests/project-state-document-view.test.ts",
       "sdkPath": "sdk/tests/main-core/project-state-document-view.test.ts",
-      "mainSha256": "442394d0fc19f7de0ab0e7742bed9af131bf5f8cb42655611b56c776e7e7fb75",
-      "sdkSha256": "eeddecc90b561aff9436d84b514785e8c1e23457d8a7bbc8ff92fb474b21dc4b"
+      "mainSha256": "90463286ae4960aeeab5b54ddb1ab25c2ca69bdd4a863f0af8ca6c853d143e28",
+      "sdkSha256": "d5eae50b299e4c134a5b9286ec8aa3c9e2db5d1d44852007bca329171c030087"
     },
     {
       "id": "server/tests/project-state-documents.test.ts",
@@ -2864,8 +2864,8 @@
       "kind": "test",
       "mainPath": "server/tests/writer-owner.test.ts",
       "sdkPath": "sdk/tests/main-core/writer-owner.test.ts",
-      "mainSha256": "fa0d11f80af35f278ff90cee8adb2b876c3c0afb3083332f5cd5d325a12dd2f2",
-      "sdkSha256": "2a64f5b567556708030f397d1c7ca48f3b32be9bf04bf5785a56f9d9b51bf660"
+      "mainSha256": "c27ed3334b5899b0c5bc88a129475fdaec5f032d901bfeebb2d1ecdd743e26b1",
+      "sdkSha256": "526e691ecc3c8d4d57f0d6c0c699ade47e3046460d5d74bd714df91f3908df68"
     },
     {
       "id": "server/tests/writer-restore.test.ts",

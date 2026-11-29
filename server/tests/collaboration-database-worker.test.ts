@@ -82,7 +82,7 @@ it("keeps writes for multiple projects queued through two busy windows and commi
 
 it("drains an accepted checkpoint after a busy window without running its publication twice", async () => {
   const { database, databasePath, checkpoint } = await fixture();
-  await database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "serial", checkpoint });
+  await database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "scoped", checkpoint });
   const prior = (await database.projectStateDocument(checkpoint.id, "project.checkpoint"))!;
   const reader = new DatabaseSync(databasePath, { readOnly: true });
   reader.exec("BEGIN");
@@ -128,7 +128,7 @@ it("waits for a reader before starting the next writer epoch", async () => {
 
 it("does not publish a waiting checkpoint after writer authority is revoked", async () => {
   const { database, databasePath, checkpoint } = await fixture();
-  await database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "serial", checkpoint });
+  await database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "scoped", checkpoint });
   const prior = (await database.projectStateDocument(checkpoint.id, "project.checkpoint"))!;
   let revoked = false, publications = 0;
   await database.bindWriterAvailabilityCheck(() => { if (revoked) throw new Error("Writer revoked during wait"); });
@@ -177,17 +177,17 @@ it("retains the original stale revision error details across the thread boundary
 
 it("rolls back a failed publication callback and remains available for exact state queries", async () => {
   const { database, checkpoint } = await fixture();
-  await expect(database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "serial", checkpoint,
+  await expect(database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "scoped", checkpoint,
     publishView: () => { throw new Error("Actual view publication failure"); } })).rejects.toThrow("Actual view publication failure");
   expect(await database.projectStateDomain(checkpoint.id)).toBeUndefined();
   expect(await database.projectStateDocument(checkpoint.id, "project.checkpoint")).toBeUndefined();
-  await database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "serial", checkpoint });
+  await database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "scoped", checkpoint });
   expect((await database.projectStateDocument(checkpoint.id, "project.checkpoint"))?.value).toMatchObject({ title: checkpoint.title });
 });
 
 it("rejects nested database requests in a publication callback without deadlocking or partially writing", async () => {
   const { database, checkpoint } = await fixture();
-  await expect(database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "serial", checkpoint,
+  await expect(database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "scoped", checkpoint,
     publishView: async () => { await database.projectState(checkpoint.id); } })).rejects.toThrow("cannot issue a nested database request");
   expect(await database.projectStateDomain(checkpoint.id)).toBeUndefined();
 });
@@ -197,7 +197,7 @@ it("closes admission immediately and shares one drain while an accepted publicat
   let entered!: () => void, release!: () => void;
   const publishing = new Promise<void>(resolve => { entered = resolve; });
   const permitted = new Promise<void>(resolve => { release = resolve; });
-  const write = database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "serial", checkpoint,
+  const write = database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "scoped", checkpoint,
     publishView: async () => { entered(); await permitted; } });
   await publishing;
   const acceptedQuery = database.projectStateDomain(checkpoint.id);
@@ -212,7 +212,7 @@ it("closes admission immediately and shares one drain while an accepted publicat
     expect(closed).toBe(false);
   } finally { release(); }
   await write;
-  expect(await acceptedQuery).toMatchObject({ projectId: checkpoint.id, scheduler: "serial" });
+  expect(await acceptedQuery).toMatchObject({ projectId: checkpoint.id, scheduler: "scoped" });
   await first;
   expect(database.close()).toBe(first);
   const reader = new DatabaseSync(databasePath, { readOnly: true });
@@ -224,11 +224,11 @@ it("closes admission immediately and shares one drain while an accepted publicat
 
 it("rejects close from its own publication callback without terminating or deadlocking the worker", async () => {
   const { database, checkpoint } = await fixture();
-  await expect(database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "serial", checkpoint,
+  await expect(database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "scoped", checkpoint,
     publishView: async () => { await database.close(); } })).rejects.toThrow("cannot close its own database worker");
   expect(await database.projectStateDomain(checkpoint.id)).toBeUndefined();
-  await database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "serial", checkpoint });
-  expect(await database.projectStateDomain(checkpoint.id)).toMatchObject({ scheduler: "serial" });
+  await database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "scoped", checkpoint });
+  expect(await database.projectStateDomain(checkpoint.id)).toMatchObject({ scheduler: "scoped" });
 });
 
 it("preserves a publication error during close and drains without committing the failed write", async () => {
@@ -236,7 +236,7 @@ it("preserves a publication error during close and drains without committing the
   let entered!: () => void, release!: () => void;
   const publishing = new Promise<void>(resolve => { entered = resolve; });
   const permitted = new Promise<void>(resolve => { release = resolve; });
-  const outcome = database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "serial", checkpoint,
+  const outcome = database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "scoped", checkpoint,
     publishView: async () => { entered(); await permitted; throw new Error("Original closing publication failure"); } })
     .catch(error => error);
   await publishing;
@@ -252,7 +252,7 @@ it("preserves a publication error during close and drains without committing the
 it("keeps transport timers live throughout a 30-second database stall and then returns the committed query", async () => {
   const { database, checkpoint } = await fixture();
   const original = await database.writerLease();
-  await database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "serial", checkpoint });
+  await database.initializeProjectStateDomain({ projectId: checkpoint.id, scheduler: "scoped", checkpoint });
   const prior = (await database.projectStateDocument(checkpoint.id, "project.checkpoint"))!;
   let started!: () => void;
   const entered = new Promise<void>(resolve => { started = resolve; });
