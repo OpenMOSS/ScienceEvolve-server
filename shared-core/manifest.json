@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "coreIdentity": "exact-source-v1",
-  "baselineSha256": "40bc7b16e791592104730f82a37a8d6cbf1904f8e47ef9354f1948e68c983cdb",
+  "baselineSha256": "ab59fe9f08291cdab781e83636c12d1db570cbe7c2efa7b469284ac1283f8758",
   "files": [
     {
       "id": "scripts/sync-shared-core.mjs",
@@ -392,8 +392,8 @@
       "kind": "source",
       "mainPath": "server/src/collaboration-runtime.ts",
       "sdkPath": "sdk/src/core/collaboration-runtime.ts",
-      "mainSha256": "7e124b3bc1d32f00c672a46dcf7df340ad3729b31bdba3ca770fbd6ab27ab7ce",
-      "sdkSha256": "7e124b3bc1d32f00c672a46dcf7df340ad3729b31bdba3ca770fbd6ab27ab7ce"
+      "mainSha256": "f3fd4dd8e45b5180e3124f24f324c677a59953cae7641cad45c29b258996e707",
+      "sdkSha256": "f3fd4dd8e45b5180e3124f24f324c677a59953cae7641cad45c29b258996e707"
     },
     {
       "id": "server/src/collaboration-state/contracts.ts",
@@ -480,8 +480,8 @@
       "kind": "source",
       "mainPath": "server/src/collaboration-state/store.ts",
       "sdkPath": "sdk/src/core/collaboration-state/store.ts",
-      "mainSha256": "43e5a2688caef34ca558c6819c83d1af72a190b858b4f14d62d102037520f2ee",
-      "sdkSha256": "43e5a2688caef34ca558c6819c83d1af72a190b858b4f14d62d102037520f2ee"
+      "mainSha256": "08287c4461941d246b6e1c2d49d08820946c44b086cbf55490ecf68c88fbe42b",
+      "sdkSha256": "08287c4461941d246b6e1c2d49d08820946c44b086cbf55490ecf68c88fbe42b"
     },
     {
       "id": "server/src/collaboration-state/upgrade-writer.ts",
@@ -1544,8 +1544,8 @@
       "kind": "source",
       "mainPath": "server/src/scoped-project-runtime.ts",
       "sdkPath": "sdk/src/core/scoped-project-runtime.ts",
-      "mainSha256": "f0a296baaee20073737a7cf4007a96cecf64c51bd003f1b8ac22b4dd23a0b365",
-      "sdkSha256": "f0a296baaee20073737a7cf4007a96cecf64c51bd003f1b8ac22b4dd23a0b365"
+      "mainSha256": "bd6289a2bd29fd85362887731172c61f73d6f719f9964e5007d6fae44163233a",
+      "sdkSha256": "bd6289a2bd29fd85362887731172c61f73d6f719f9964e5007d6fae44163233a"
     },
     {
       "id": "server/src/scoped-workflow-capacity.ts",
@@ -1720,8 +1720,8 @@
       "kind": "source",
       "mainPath": "server/src/task-supervision.ts",
       "sdkPath": "sdk/src/core/task-supervision.ts",
-      "mainSha256": "ae17cc3ac7052723768a3816cffe13ca07d8c2ccb8e9243462a0b96d758b5596",
-      "sdkSha256": "ae17cc3ac7052723768a3816cffe13ca07d8c2ccb8e9243462a0b96d758b5596"
+      "mainSha256": "ed6423b560d918bb7222d91e4e51e14e481e706318a00818f07fdc36a3b9e3ff",
+      "sdkSha256": "ed6423b560d918bb7222d91e4e51e14e481e706318a00818f07fdc36a3b9e3ff"
     },
     {
       "id": "server/src/terminal-push-coordination-control.ts",
@@ -2080,8 +2080,8 @@
       "kind": "test",
       "mainPath": "server/tests/collaboration-runtime-integration.test.ts",
       "sdkPath": "sdk/tests/main-core/collaboration-runtime-integration.test.ts",
-      "mainSha256": "78cf6411cf3fcc0dd33471be3137335f00c6b52a4ae4779cfb6df338dfb0785d",
-      "sdkSha256": "7aa4bd46e78ad62d2f0eb5d1fc923198448f9e502b40c61dfd05172a9aa5dac5"
+      "mainSha256": "cc16ebc37ab5bfc5b28f8a01b272262f87a7e098cd5167bfd87c2dfc1191b2cb",
+      "sdkSha256": "c280181b85cbb2360f5ebba45c250d989da7ee3080fd7cf6d6c7ea9446c3dd51"
     },
     {
       "id": "server/tests/collaboration-state.test.ts",
@@ -2632,8 +2632,8 @@
       "kind": "test",
       "mainPath": "server/tests/scoped-project-runtime.test.ts",
       "sdkPath": "sdk/tests/main-core/scoped-project-runtime.test.ts",
-      "mainSha256": "e5e4c9b7750571db7926c70db1a2934898ffa9ece8714df2dd4a325dfa872638",
-      "sdkSha256": "41acfd9d4573f1a219e9e26505a614b83491dfa8b3b41a9df0a912f655453292"
+      "mainSha256": "d0bfef6bea6275d4a40b53211630cf943f053bf27e80c989895456c2c9c02edd",
+      "sdkSha256": "70e282c522ea90a195dd845273edee1345d5b728ab437557411f145eee1f667f"
     },
     {
       "id": "server/tests/scoped-unopened-preparation.test.ts",

@@ -2677,7 +2677,7 @@ describe("CollaborationRuntimeCoordinator", () => {
     } finally { await coordinator.shutdown(); }
   }, 15_000);
 
-  it.each(["missing_finish", "missing_decision", "finish_only", "corrected_decision", "new_user_input", "new_user_input_no_decision"] as const)(
+  it.each(["missing_finish", "missing_decision", "finish_only", "corrected_decision", "gateway_failure", "new_user_input", "new_user_input_no_decision"] as const)(
     "returns Main after three production supplements for %s and preserves its original allowance", async (mode) => {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), "openfars-main-bounded-native-")); temporaryRoots.push(root);
       const storage = new ProjectStorage(root, new EventHub()); await storage.initialize();
@@ -2698,7 +2698,11 @@ describe("CollaborationRuntimeCoordinator", () => {
           turns += 1; const fresh = await input.turnRequestFactory({ baseRequest: input.request, turn });
           if (turns === 1) await fresh.request.onDurableSessionStarted?.(lease.session, lease.session.nativeId);
           else expect(fresh.request.resumeThreadId).toBe(lease.session.nativeId);
-          if (repairAfterResume || mode === "corrected_decision" && turns === 4) {
+          if (mode === "gateway_failure" && turns === 4) {
+            throw new HarnessRuntimeError("MODEL_PROVIDER_FAILED", "Gateway returned HTTP 502", { httpStatus: 502 }, { source: "gateway" });
+          }
+          if (mode === "gateway_failure" && turns === 5) return { handoff: "Recovered session still owes a decision" };
+          if (repairAfterResume || mode === "corrected_decision" && turns === 4 || mode === "gateway_failure" && turns === 6) {
             if (repairAfterResume) expect(turn.prompt).toContain(mode === "missing_finish"
               ? "Accept the result and complete the project" : "New explicit User request");
             if (mode === "new_user_input_no_decision") return { handoff: "New request returned without a formal choice" };
@@ -2744,13 +2748,18 @@ describe("CollaborationRuntimeCoordinator", () => {
         await coordinator.createProject(state, { enabled: true, provider: "github" });
         await waitFor(async () => (await coordinator.database().eventsAfter(state.id, 0, 2000)).some(event => event.type === "main.route.supervision.finished"))
           .catch(error => { throw new Error(`${state.phase}: ${state.lastError}; Main turns: ${turns}`, { cause: error }); });
-        await waitFor(() => closes === 1);
-        expect(turns).toBe(4); expect(opens).toBe(1); expect(memories).toEqual([]);
+        const gatewayFailure = mode === "gateway_failure";
+        await waitFor(() => closes === (gatewayFailure ? 2 : 1));
+        expect(turns).toBe(gatewayFailure ? 6 : 4); expect(opens).toBe(closes); expect(memories).toEqual([]);
         expect((await coordinator.database().projectState(state.id)).frozen).toBe(false);
         const events = await coordinator.database().eventsAfter(state.id, 0, 2000);
-        expect(events.filter(event => event.type === "main.route.mechanism_repair.requested")).toHaveLength(3);
-        expect(events.filter(event => event.type === "main.route.task_completion.committed")).toHaveLength(mode === "finish_only" || mode === "corrected_decision" ? 1 : 0);
-        if (mode === "corrected_decision") {
+        const repairs = events.filter(event => event.type === "main.route.mechanism_repair.requested");
+        expect(repairs.map(event => event.payload.attempt)).toEqual(gatewayFailure ? [1, 2, 3, 3] : [1, 2, 3]);
+        if (gatewayFailure) expect(events.filter(event => event.type === "main.repair.gateway_failed")).toMatchObject([{
+          invocationId: repairs[2]!.invocationId, payload: { reservationEventId: repairs[2]!.eventId, errorCode: "MODEL_PROVIDER_FAILED" }
+        }]);
+        expect(events.filter(event => event.type === "main.route.task_completion.committed")).toHaveLength(mode === "finish_only" || mode === "corrected_decision" || gatewayFailure ? 1 : 0);
+        if (mode === "corrected_decision" || gatewayFailure) {
           await coordinator.waitForIdle(state.id);
           expect(state.status).toBe("completed");
           expect(state.userIntervention).toBeUndefined();

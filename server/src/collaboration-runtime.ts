@@ -7,7 +7,7 @@ import { bindWorkflowGates, workflowGateInput } from "./workflow-gate-binding.js
 import { gateRunId, requireGateChoice, gateFeedback, prepareGateRun, type GateJournal, type GateRun, type GateOrigin } from "./workflow-gate.js";
 import type { ScopedAgentConfiguration } from "./scoped-agent-configuration.js";
 import { failureAttemptHistory } from "./internal/shared/failure-attempt-history.js";
-import { MAX_TASK_REPAIR_WAKEUPS, nextTaskRepair, superviseTask, supervisionError, supervisionHandoff } from "./task-supervision.js";
+import { MAX_TASK_REPAIR_WAKEUPS, nextTaskRepair, submitManagementTurn, superviseTask, supervisionError, supervisionHandoff } from "./task-supervision.js";
 import { nativeBackgroundJobLifecycle } from "./harness-runtime/background-jobs.js";
 import type { WorkflowReplayConfigurationHistory } from "./workflow-replay.js";
 import { workflowMessagesText } from "./workflow-input.js";
@@ -11856,6 +11856,7 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
         ] : [])].join("\n\n")
     };
     let activeRouteTurn = turn;
+    let repairReservation: CollaborationEvent | undefined;
     let activeRouteTurnClosed = false;
     let routeResidentClosed = false;
     let nativeMainInvocation: string | undefined;
@@ -11936,7 +11937,7 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
           let result: AgentRunResult;
           let outcome: "completed" | "failed" | "cancelled" = "failed";
           try {
-            result = await this.submitNativeTurn(state, handle, submittedTurn);
+            result = await submitManagementTurn(this.submitNativeTurn(state, handle, submittedTurn), repairReservation, this.database());
             outcome = "completed";
           } finally {
             nativeMainInvocation = undefined;
@@ -11984,12 +11985,13 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
             reserve: async remaining => {
               const count = await this.database().mainRouteControlRepairCount(state.id, sourceNodeRunId);
               if (count >= MAX_TASK_REPAIR_WAKEUPS) return undefined;
-              await this.database().appendEvent({ projectId: state.id, nodeRunId: sourceNodeRunId, agentId: "main",
+              const reserved = await this.database().appendEvent({ projectId: state.id, nodeRunId: sourceNodeRunId, agentId: "main",
                 invocationId: repairInvocationId, coordinatorEpoch: attempt,
-                requestId: `main-control-repair-${sourceNodeRunId}-${turnInputId}-${count + 1}`,
+                requestId: `main-control-repair-${sourceNodeRunId}-${attempt}-${turnInputId}-${count + 1}`,
                 type: "main.route.mechanism_repair.requested",
                 payload: { attempt: count + 1, inputId: turnInputId, nativeInputId: `${turnInputId}:supervision:${count + 1}`,
                   previousInvocationId: completedTurn.invocationId, missing: remaining } });
+              repairReservation = reserved.event;
               return count + 1;
             },
             record: async (outcome, remaining, reason) => {

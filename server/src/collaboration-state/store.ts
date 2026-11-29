@@ -248,6 +248,11 @@ const ACTIVE_EXECUTION_STATUSES = [
 
 const TERMINAL_PULL_REQUEST_STATUSES = new Set(["merged", "closed"]);
 const RETAINED_WORKTREE_WARNING_THRESHOLD = 100;
+// Pending reservations remain charged across restart until their own gateway failure is recorded.
+const CHARGEABLE_MAIN_REPAIR = `NOT EXISTS (SELECT 1 FROM project_events failure
+  WHERE failure.project_id = repair.project_id
+    AND failure.request_id = 'main-repair-gateway-failed:' || repair.event_id
+    AND failure.event_type = 'main.repair.gateway_failed')`;
 const RETAINED_WORKTREE_CAPACITY_WARNING =
   "保留 worktree 数量已达到提醒阈值；系统不会自动删除或清理。";
 
@@ -3784,10 +3789,11 @@ export class CollaborationStateDatabase {
   }): number {
     this.assertOpen();
     if (scope) {
-      const history = this.database.prepare(`SELECT event_type, payload_json FROM project_events
+      const history = this.database.prepare(`SELECT event_type, payload_json FROM project_events repair
         WHERE project_id=? AND agent_id=? AND json_extract(payload_json,'$.groupRunId')=?
           AND json_extract(payload_json,'$.purpose')=?
           AND event_type IN ('scoped.management.mechanism_repair.requested','scoped.management.round.completed')
+          AND ${CHARGEABLE_MAIN_REPAIR}
         ORDER BY seq`).all(projectId, scope.agentId, scope.groupRunId, scope.purpose) as Row[];
       let count = 0;
       for (const row of history) {
@@ -3806,8 +3812,9 @@ export class CollaborationStateDatabase {
       }
       return count;
     }
-    const row = this.database.prepare(`SELECT count(*) AS count FROM project_events
+    const row = this.database.prepare(`SELECT count(*) AS count FROM project_events repair
       WHERE project_id = ? AND event_type = 'scoped.management.mechanism_repair.requested'
+        AND ${CHARGEABLE_MAIN_REPAIR}
         AND json_extract(payload_json, '$.repairScopeKey') = ?
         AND seq > (SELECT coalesce(max(seq), 0) FROM project_events
           WHERE project_id = ? AND event_type = 'scoped.management.round.completed'
@@ -16827,9 +16834,10 @@ export class CollaborationStateDatabase {
   mainRouteControlRepairCount(projectId: string, nodeRunId: string): number {
     this.assertOpen();
     this.requiredNode(nodeRunId, projectId);
-    const row = this.database.prepare(`SELECT count(*) AS count FROM project_events
+    const row = this.database.prepare(`SELECT count(*) AS count FROM project_events repair
       WHERE project_id = ? AND node_run_id = ? AND agent_id = 'main'
         AND event_type = 'main.route.mechanism_repair.requested'
+        AND ${CHARGEABLE_MAIN_REPAIR}
         AND seq > (SELECT coalesce(max(seq), 0) FROM project_events
           WHERE project_id = ? AND node_run_id = ? AND agent_id = 'main'
             AND event_type = 'main.route.response.committed')`)
