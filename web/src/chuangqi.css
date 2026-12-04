@@ -114,6 +114,7 @@
 
 .projects-hero .hero-project-actions > .button {
   min-height: 48px;
+  border-radius: 999px;
   margin: 0;
   padding-inline: 20px;
 }
@@ -127,6 +128,7 @@
 }
 
 .projects-hero .hero-action[data-variant="primary"]:hover:not(:disabled) {
+  color: white;
   background-color: var(--button-primary-hover);
   border-color: var(--button-primary-hover);
   box-shadow: 0 2px 6px rgb(26 33 28 / 18%);
