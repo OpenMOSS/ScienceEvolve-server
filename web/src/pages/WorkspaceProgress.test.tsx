@@ -1617,7 +1617,7 @@ describe("Workspace task progress", () => {
     expect(JSON.stringify(events)).toBe(original);
   });
 
-  it.each([true, false])("shows the card progress and first trace while the full detail is pending (complete list=%s)", async complete => {
+  it.each([true, false])("waits for full details before showing the workspace (complete list=%s)", async complete => {
     const cached = { ...project, updatedAt: "2026-11-01T00:00:01Z",
       overallProgress: { ...project.overallProgress, percent: 42, label: "第一版进度" } };
     cacheProjectList([cached], Date.now(), complete);
@@ -1629,7 +1629,8 @@ describe("Workspace task progress", () => {
     const workspace = <WorkspacePage projectId={project.id} onBack={vi.fn()} />;
     const view = render(workspace);
     try {
-      expect(screen.getByText("第一版进度")).toBeVisible();
+      expect(screen.getByText("正在进入科研工作台…")).toBeVisible();
+      expect(screen.queryByText("第一版进度")).not.toBeInTheDocument();
       expect(Date.now() - start).toBe(0);
       expect(screen.queryByText("工作记录 2801")).not.toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(120); });
@@ -1637,13 +1638,15 @@ describe("Workspace task progress", () => {
         seq: 2801 + index, type: "agent.output", agent: "main", ts: "2026-11-01T00:00:01Z", message: "工作记录 " + (2801 + index)
       }));
       view.rerender(<WorkspacePage projectId={project.id} onBack={vi.fn()} />);
-      expect(screen.getByText("工作记录 2801")).toBeVisible();
+      expect(screen.queryByText("工作记录 2801")).not.toBeInTheDocument();
       expect(Date.now() - start).toBe(120);
       expect(screen.queryByRole("button", { name: "暂停项目" })).not.toBeInTheDocument();
       expect(getProject).toHaveBeenCalledWith(project.id);
       await act(async () => finish({ ...cached, updatedAt: "2026-11-01T00:00:00Z",
         overallProgress: { ...cached.overallProgress, percent: 20, label: "迟到的旧进度" } }));
-      expect(screen.getByText("第一版进度")).toBeVisible();
+      expect(screen.getByRole("heading", { name: project.title })).toBeVisible();
+      expect(screen.getByText("第一版进度")).toBeInTheDocument();
+      expect(screen.getByText("工作记录 2801")).toBeVisible();
       expect(screen.queryByText("迟到的旧进度")).not.toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
       expect(getProject).toHaveBeenCalledTimes(2);

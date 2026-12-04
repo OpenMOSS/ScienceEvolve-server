@@ -15,7 +15,6 @@ import {
 import { currentScopedGroupRun, scopedGroupDisplayState, scopedNodeDisplayState, scopedRosterMembers } from "../scoped-runtime";
 import { readCachedProjectList, cacheProjectDetail } from "../project-list-cache";
 import { applyLiveRuntimeSnapshot, mergeProjectSnapshot } from "../project-runtime";
-import { WorkspacePreview } from "../components/WorkspacePreview";
 import { createProjectRefreshScheduler } from "../project-refresh";
 import { acceptedGitHandoff, projectResultSelection } from "../project-results";
 import { resolvePerformanceMetrics, useProjectPerformance } from "../project-performance";
@@ -3730,17 +3729,15 @@ export function WorkspacePage({
     setGroupEditorOpen(true);
   };
 
-  const traceProject = project ?? card;
-  const traceView = traceProject && eventStream.live.projectId === projectId ? (
+  const traceView = project && eventStream.live.projectId === projectId ? (
     <TraceView key={projectId} events={events} liveStreams={eventStream.live.streams} liveEvents={eventStream.live.events}
-      project={traceProject} connection={connection} totalEventCount={totalEventCount}
+      project={project} connection={connection} totalEventCount={totalEventCount}
       hasOlder={eventStream.hasOlder ?? false} historyLoading={eventStream.historyLoading ?? false}
       historyError={eventStream.historyError ?? ""} onLoadOlder={eventStream.loadOlder} />
   ) : null;
 
-  if (!project && (projectLoading || card)) {
-    return <WorkspacePreview project={card} onBack={onBack} error={projectError}
-      onRetry={() => { setProjectError(""); void loadProject(); }}>{traceView}</WorkspacePreview>;
+  if (!project && projectLoading) {
+    return <PageLoader label="正在进入科研工作台…" />;
   }
   if (!project) {
     return (
@@ -3749,7 +3746,8 @@ export function WorkspacePage({
         <ErrorPanel
           title="无法打开项目"
           message={projectError || "未找到该科研项目"}
-          action={<Button onClick={onBack}>返回项目列表</Button>}
+          action={<><Button onClick={() => { setProjectLoading(true); void loadProject(); }}>重试加载</Button>
+            <Button onClick={onBack}>返回项目列表</Button></>}
         />
       </main>
     );
