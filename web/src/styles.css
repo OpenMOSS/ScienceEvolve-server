@@ -359,6 +359,25 @@ button:disabled {
   font-size: 13px;
 }
 
+.workspace-entry-loader {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--surface, #fafbf8);
+}
+.workspace-entry-identity { display: grid; justify-items: center; gap: 14px; }
+.workspace-entry-identity .brand { flex-direction: column; gap: 14px; }
+.workspace-entry-identity .brand-mark { width: 48px; height: 48px; }
+.workspace-entry-identity .brand-mark svg { width: 29px; height: 29px; }
+.workspace-entry-identity p { margin: 0; color: var(--muted); font-size: 13px; }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-entry-identity .brand-mark svg { animation: workspace-atom-turn 8s linear infinite; }
+}
+@keyframes workspace-atom-turn { to { transform: rotate(360deg); } }
+
 .loader-orbit {
   position: relative;
   width: 52px;
