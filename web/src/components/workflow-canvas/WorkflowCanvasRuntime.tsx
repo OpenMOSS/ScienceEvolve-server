@@ -560,22 +560,15 @@ export function WorkflowCanvasRuntime({ project, events, harnesses, runtime: run
               onToggleGroup={toggleGroup}
             />
           </div>
-          <div className="workflow-sidebar-actions">
+          <div className="workflow-sidebar-actions" role="group" aria-label="运行流程操作">
             <Button type="button" variant="ghost" data-size="small" icon={<Maximize size={14} aria-hidden="true" />} onClick={openModal}>打开画布</Button>
             <Button type="button" variant="ghost" data-size="small" icon={<History size={14} aria-hidden="true" />}
               onClick={() => { setInitialReplay(true); setModalOpen(true); }}>历史回顾</Button>
+            <Button type="button" variant="ghost" data-size="small" icon={<GitBranch size={14} aria-hidden="true" />}
+              aria-label="查看项目搜索树" disabled={!project.searchTree}
+              title={project.searchTree ? "查看项目当前搜索树与探索记录" : "本项目创建时未启用搜索树，无法查看或在创建后补开"}
+              onClick={() => setSearchTreeOpen(true)}>{project.searchTree ? "搜索树" : "搜索树 · 未启用"}</Button>
           </div>
-          <div className="workflow-runtime-map-actions"><span>
-            {runtime.currentNodeId
-              ? `${runtimeNodeLabel(runtime.nodeStates[runtime.currentNodeId])} · ${runtime.currentNodeId}`
-              : runtime.queuedNodeId
-                ? `${runtimeNodeLabel(runtime.nodeStates[runtime.queuedNodeId])} · ${runtime.queuedNodeId}`
-                : "等待运行"}
-          </span><button type="button" className="workflow-runtime-preview-toggle" aria-label="查看项目搜索树" disabled={!project.searchTree}
-            title={project.searchTree ? "查看项目当前搜索树与探索记录" : "本项目创建时未启用搜索树，无法查看或在创建后补开"} onClick={() => setSearchTreeOpen(true)}><GitBranch size={14} />{project.searchTree ? "搜索树" : "搜索树 · 未启用"}</button>
-          <button type="button" className="workflow-runtime-preview-toggle" onClick={() => { setInitialReplay(true); setModalOpen(true); }}>
-            <History size={14} />历史回顾
-          </button></div>
         </div>
         {Object.values(runtime.loopStates).length > 0 && (
           <div className="workflow-runtime-loop-summary" aria-label="Loop 运行计数">
