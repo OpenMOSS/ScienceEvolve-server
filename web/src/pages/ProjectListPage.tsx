@@ -2228,16 +2228,12 @@ export function ProjectListPage({
     <main className="projects-page">
       <section className="projects-hero">
         <div className="hero-copy">
-          <span className="eyebrow">
-            <Sparkles size={15} />
-            从问题到结果，持续自主推进
-          </span>
           <h1>
             让科研智能体
             <span>协作完成可验证的研究结果，并自我进化</span>
           </h1>
           <p>
-            编排任意通用 Worker。每一步有迹可循，流程根据全局证据安排下一步、用户介入或结束。
+            跟踪研究进展，随时参与关键决策。
           </p>
           <div className="hero-project-actions">
           <Button
@@ -2251,7 +2247,7 @@ export function ProjectListPage({
           <Button variant="secondary" icon={<Send size={16} />} onClick={() => quickTaskDialog.current?.showModal()} aria-haspopup="dialog">
             快速开始
           </Button>
-          <a className="button button-secondary" href="#/saved-tasks"><Save size={16} aria-hidden="true" />已保存任务</a>
+          <a className="button button-secondary" data-component="button" data-variant="secondary" data-icon="true" href="#/saved-tasks"><Save size={16} aria-hidden="true" /><span>已保存任务</span></a>
           </div>
         </div>
         <div className="hero-system-card" aria-hidden="true">
