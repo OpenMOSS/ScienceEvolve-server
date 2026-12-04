@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { getHarnessPrompt } from "../../api";
 import { runtimeProjectFixture } from "../../test/runtime-project";
@@ -10,7 +10,7 @@ vi.mock("../../api", () => ({
     installedVersion: "0.153.4", status: "available", text: "NATIVE_RUNTIME_PROMPT", source: "installed bundled models", collectedAt: "2026-10-28" }))
 }));
 
-it("shows only role instructions in runtime node details", async () => {
+it("shows all three read-only prompt sources in runtime node details and resolves the catalog default Harness", async () => {
   const project = runtimeProjectFixture();
   delete project.agents.main.harness;
   project.agents.main.instructions = "USER_RUNTIME_PROMPT";
@@ -19,10 +19,10 @@ it("shows only role instructions in runtime node details", async () => {
   expect(screen.getByRole("tab", { name: "运行" })).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("textbox", { name: "用户 Prompt" })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "提示词" }));
-  expect(screen.queryByLabelText("System Prompt")).toBeNull();
-  expect(screen.queryByLabelText("Harness Prompt")).toBeNull();
-  expect(getHarnessPrompt).not.toHaveBeenCalled();
-  for (const label of ["用户 Prompt"]) {
+  await waitFor(() => expect(screen.getByLabelText("System Prompt")).toHaveValue("FIXED_MAIN_SYSTEM"));
+  await waitFor(() => expect(screen.getByLabelText("Harness Prompt")).toHaveValue("NATIVE_RUNTIME_PROMPT"));
+  expect(getHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: project.agents.main.model }), expect.any(AbortSignal), false);
+  for (const label of ["System Prompt", "Harness Prompt", "用户 Prompt"]) {
     expect(screen.getByLabelText(label)).toBeVisible();
     expect(screen.getByLabelText(label)).toHaveAttribute("readonly");
   }

@@ -61,6 +61,7 @@ import { ExperimentMcpControl } from "../components/ExperimentMcpControl";
 import { OrchestrationTemplateEditor } from "../components/OrchestrationTemplateEditor";
 import { GitRepositorySettings, gitRepositoryNameError } from "../components/GitRepositorySettings";
 import { WorkflowCanvasEditor } from "../components/WorkflowCanvasEditor";
+import { AgentPromptPanels } from "../components/workflow-canvas/AgentPromptPanels";
 import { readCachedResource } from "../resource-cache";
 import {
   agentMeta,
@@ -126,6 +127,7 @@ function AgentConfigCard({
   skills,
   skillsLoading,
   defaultPrompt,
+  mainSystemPrompt,
   onModelChange,
   onHarnessChange,
   onGatewayChange,
@@ -152,6 +154,7 @@ function AgentConfigCard({
   skills: SkillDefinition[];
   skillsLoading: boolean;
   defaultPrompt: string;
+  mainSystemPrompt?: string;
   onModelChange: (model: string) => void;
   onHarnessChange: (harness: AgentHarness) => void;
   onGatewayChange: (gatewayId: string | undefined) => void;
@@ -551,6 +554,8 @@ function AgentConfigCard({
         {!mcpSupported && <small className="field-error harness-capability-note">当前 Harness 不支持 MCP</small>}
         <ExperimentMcpControl agentName={agentName} selected={config.experimentMcp === true}
           disabled={!mcpSupported} onChange={onExperimentMcpChange} />
+        <AgentPromptPanels agentId={agentName} agent={{ ...config, harness: selectedHarnessId }}
+          mainSystemPrompt={mainSystemPrompt} />
         <label className="field agent-prompt-field">
           <span className="agent-prompt-label">
             <span>
@@ -709,6 +714,7 @@ export function NewProjectPage({
   const [mcpDefinitions, setMcpDefinitions] = useState<ProjectMcpDefinitions>(() => structuredClone(cachedTask?.mcpDefinitions ?? {}));
   const [cachedCatalog] = useState(() => readCachedResource<Catalog>("catalog"));
   const [agentPrompts, setAgentPrompts] = useState<Record<string, string>>(cachedCatalog?.agentPrompts ?? {});
+  const [mainSystemPrompt, setMainSystemPrompt] = useState(cachedCatalog?.mainSystemPrompt ?? "");
   const [mcpDirectory, setMcpDirectory] = useState<FixedMcpDefinition[]>(cachedCatalog?.mcpDirectory ?? []);
   const [skills, setSkills] = useState<SkillDefinition[]>(cachedCatalog?.skills ?? []);
   const [models, setModels] = useState<string[]>(cachedCatalog?.models ?? DEFAULT_MODELS);
@@ -835,6 +841,7 @@ export function NewProjectPage({
             : "服务返回的运行目录不完整（缺少 Harness 或网关目录）");
           setDefaultGatewayId(catalog.defaultGatewayId);
           setAgentPrompts(catalog.agentPrompts);
+          setMainSystemPrompt(catalog.mainSystemPrompt ?? "");
           setMcpDirectory(catalog.mcpDirectory ?? []);
         } else {
           const message = catalogResult.reason instanceof Error
@@ -2221,6 +2228,7 @@ export function NewProjectPage({
                       : undefined) ??
                     "Carry out the bounded task assigned by the workflow and return an ordinary Worker handoff."
                   }
+                  mainSystemPrompt={definition.name === "main" ? mainSystemPrompt : undefined}
                   onModelChange={(model) => updateModel(definition.name, model)}
                   onHarnessChange={(harness) => updateHarness(definition.name, harness)}
                   onGatewayChange={(gatewayId) => updateAgentGateway(definition.name, gatewayId)}
