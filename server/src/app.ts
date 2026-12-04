@@ -1,4 +1,4 @@
-import { readGlobalSystemPrompt, saveGlobalSystemPrompt } from "./global-system-prompt.js";
+import { readGlobalSystemPrompt, saveGlobalSystemPrompt, systemPromptDefaults } from "./global-system-prompt.js";
 import { HarnessPromptCatalog } from "./harness-runtime/prompt-catalog.js";
 import { workflowAdjustmentPageSchema, workflowAdjustmentDetailQuerySchema } from "./workflow-adjustments.js";
 import express, {
@@ -58,7 +58,7 @@ import {
   updateCollaborationGroupSchema,
   userInterventionResponseSchema
 } from "./validation.js";
-import { BUILTIN_AGENT_PROMPTS, MAIN_SYSTEM_PROMPT } from "./prompt.js";
+import { BUILTIN_AGENT_PROMPTS } from "./prompt.js";
 import { publicFixedMcpDirectory } from "./mcp-directory.js";
 import {
   GatewayStore,
@@ -195,8 +195,18 @@ export function createApp(dependencies: AppDependencies) {
   app.post("/api/projects/:projectId/workflow/adjustments", express.json({ limit: "3mb" }));
   app.use("/api/explainer/conversations", express.json({ limit: "3mb" }));
   app.use(express.json({ limit: "2mb" }));
+  const roleSchema = z.enum(["main", "workspace", "compute", "yolo"]);
+  app.put("/api/settings/system-prompt/:role", async (request, response, next) => {
+    try {
+      const role = roleSchema.parse(request.params.role);
+      const { text } = z.object({ text: z.string().trim().min(1).max(64000) }).strict().parse(request.body);
+      await saveGlobalSystemPrompt(storage.root, text, role);
+      response.json({ text });
+    } catch (error) { next(error); }
+  });
   app.get("/api/settings/system-prompt", (_request, response) => {
-    response.set("Cache-Control", "no-store").json({ text: readGlobalSystemPrompt(storage.root) });
+    const prompts = Object.fromEntries(roleSchema.options.map(role => [role, readGlobalSystemPrompt(storage.root, role)]));
+    response.set("Cache-Control", "no-store").json({ text: readGlobalSystemPrompt(storage.root), prompts, defaults: systemPromptDefaults });
   });
   app.put("/api/settings/system-prompt", async (request, response, next) => {
     try {
@@ -958,7 +968,7 @@ export function createApp(dependencies: AppDependencies) {
         protocols: AGENT_PROTOCOLS,
         routerCompatibilityVersion: PROTOCOL_ROUTER_COMPATIBILITY_VERSION,
         agentPrompts: BUILTIN_AGENT_PROMPTS,
-        mainSystemPrompt: MAIN_SYSTEM_PROMPT,
+        mainSystemPrompt: readGlobalSystemPrompt(storage.root, "main"),
         mcpDirectory: publicFixedMcpDirectory()
       });
     } catch (error) {

@@ -338,28 +338,19 @@ describe("NewProjectPage agent configuration", () => {
       directions: [{ id: expect.any(String), kind: "direction", parentId: "root", name: "计算与缓存优化" }] });
   });
 
-  it("shows matching read-only Harness prompts in text configuration and the canvas without changing user instructions", async () => {
+  it("keeps user instructions in text configuration and omits fixed prompts from the canvas", async () => {
     const user = userEvent.setup();
     renderExpanded(<NewProjectPage onBack={vi.fn()} onCreated={vi.fn()} />);
     await waitFor(() => expect(screen.getByLabelText("Main Agent自定义 Prompt")).toHaveValue(agentPrompts.main));
-    const main = screen.getByRole("region", { name: "main 提示词来源" });
-    expect(within(main).getByLabelText("System Prompt")).toHaveValue("FIXED_MAIN_SYSTEM");
-    expect(within(main).getByLabelText("System Prompt")).toHaveAttribute("readonly");
-    const idea = screen.getByRole("region", { name: "idea 提示词来源" });
-    expect(within(idea).getByLabelText("System Prompt")).toHaveProperty("value", expect.stringContaining("ScienceEvolve permission mode:"));
+    expect(screen.queryByLabelText("System Prompt")).toBeNull();
     await user.selectOptions(screen.getByLabelText("构思智能体模型"), "route-model");
-    await waitFor(() => expect(within(idea).getByLabelText("Harness Prompt")).toHaveValue("NATIVE_codex_route-model"));
-    expect(within(idea).getByLabelText("Harness Prompt")).toBeVisible();
-    expect(within(idea).getByLabelText("Harness Prompt")).toHaveAttribute("readonly");
+    expect(screen.queryByLabelText("Harness Prompt")).toBeNull();
     expect(screen.getByLabelText("构思智能体自定义 Prompt")).toHaveValue(agentPrompts.idea);
 
     await user.click(screen.getByRole("button", { name: "打开 Workflow 画布编辑器" }));
     const dialog = screen.getByRole("dialog", { name: "编辑 Workflow 画布" });
     await user.click(dialog.querySelector('[data-node-id="idea"]')!);
-    const canvas = within(dialog).getByRole("region", { name: "idea 提示词来源" });
-    await waitFor(() => expect(within(canvas).getByLabelText("Harness Prompt")).toHaveValue("NATIVE_codex_route-model"));
-    expect(within(canvas).getByLabelText("Harness Prompt")).toBeVisible();
-    expect(within(canvas).getByLabelText("Harness Prompt")).toHaveAttribute("readonly");
+    expect(within(dialog).queryByLabelText("Harness Prompt")).toBeNull();
     expect(createProject).not.toHaveBeenCalled();
   });
 

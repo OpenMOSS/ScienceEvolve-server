@@ -52,6 +52,7 @@ import {
 import type { InvocationInputs, InvocationPolicy, SessionRef } from "./contracts.js";
 import { validateSessionRef } from "./session-ref.js";
 import { compileWorkflowPrompt } from "./invocation-policy.js";
+import { runtimeSystemPrompt } from "../global-system-prompt.js";
 import { type FilesystemAuthority } from "./filesystem-authority.js";
 import { modelRouteBinding, type InvocationGatewayRoute, type InvocationModelRoute } from "./gateway-route.js";
 import { HarnessRuntimeError, ResidentInputPreparationError, ResidentTurnRetryableError, harnessRecoveryDelayMs, proxyFailureError } from "./errors.js";
@@ -888,6 +889,7 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
       const frameSink = this.#options.runtime.createResidentTurnFrameSink(request, input.inputId);
       const context = this.#promptContext;
       if (!context) throw adapterError("Resident prompt context was not prepared");
+      context.policy = { ...context.policy, constraintPrompt: runtimeSystemPrompt(request.permission) };
       const sources = new AgentContextSources();
       sources.record("resident-assignment", "Current resident assignment", input.prompt);
       let inputs = await this.#options.runtime.prepareAgentContext({ ...request,
