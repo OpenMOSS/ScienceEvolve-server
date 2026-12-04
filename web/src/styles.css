@@ -15410,3 +15410,6 @@ summary.agent-tool-preview:focus-visible {
 
 .project-service-failure { border-color: #e7bab5; background: #fff1ef; color: #8d3028; }
 .project-service-failure p { color: #8d453c; }
+.global-prompt-settings { width: min(800px, calc(100% - 40px)); margin: 40px auto; }
+.global-prompt-settings textarea { resize: vertical; width: 100%; }
+.global-prompt-settings > div { display: flex; align-items: center; gap: 12px; margin-top: 16px; }

@@ -1,3 +1,4 @@
+import { readGlobalSystemPrompt, saveGlobalSystemPrompt } from "./global-system-prompt.js";
 import { HarnessPromptCatalog } from "./harness-runtime/prompt-catalog.js";
 import { workflowAdjustmentPageSchema, workflowAdjustmentDetailQuerySchema } from "./workflow-adjustments.js";
 import express, {
@@ -194,6 +195,16 @@ export function createApp(dependencies: AppDependencies) {
   app.post("/api/projects/:projectId/workflow/adjustments", express.json({ limit: "3mb" }));
   app.use("/api/explainer/conversations", express.json({ limit: "3mb" }));
   app.use(express.json({ limit: "2mb" }));
+  app.get("/api/settings/system-prompt", (_request, response) => {
+    response.set("Cache-Control", "no-store").json({ text: readGlobalSystemPrompt(storage.root) });
+  });
+  app.put("/api/settings/system-prompt", async (request, response, next) => {
+    try {
+      const { text } = z.object({ text: z.string().max(16000) }).strict().parse(request.body);
+      await saveGlobalSystemPrompt(storage.root, text.trim());
+      response.json({ text: text.trim() });
+    } catch (error) { next(error); }
+  });
   registerExplainerAssistantRoutes(app, projectExplainer);
   registerProjectFolderRoutes(app, new ProjectFolderStore(storage.root, async projectId => Boolean(await storage.tryLoadState(projectId))));
   registerGitHubRepositoryManagementRoutes(app, githubAccounts,

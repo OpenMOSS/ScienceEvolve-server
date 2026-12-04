@@ -3,7 +3,6 @@ import type { HarnessCatalogEntry, Project } from "../../types";
 import { protocolLabel } from "../../lib";
 import type { CanvasNode } from "./core/canvas-model";
 import { runtimeNodeLabel, type RuntimeNodeState } from "./core/workflow-runtime";
-import { AgentPromptPanels } from "./AgentPromptPanels";
 import { ScionTabs } from "../ScionTabs";
 
 /** Shared read-only Agent facts for root and nested runtime canvases. */
@@ -56,7 +55,6 @@ export function RuntimeAgentNodeDetail({ node, project, title, state, executionC
       {config ? <ScionTabs label="节点详情视图" value={tab} onChange={setTab} tabs={[
         { value: "runtime", label: "运行", content: runtimeFacts },
         { value: "prompts", label: "提示词", content: <div className="runtime-agent-rail-content">
-          <AgentPromptPanels key={node.name} agentId={node.name} agent={config} />
           <label className="runtime-user-prompt"><span>用户 Prompt</span>
             <textarea aria-label="用户 Prompt" readOnly value={config.instructions} rows={6} />
           </label>

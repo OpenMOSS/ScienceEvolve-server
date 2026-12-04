@@ -1,3 +1,4 @@
+import { GlobalSettings } from "./pages/GlobalSettings";
 import {
   Component,
   lazy,
@@ -43,6 +44,7 @@ type Route =
   | { name: "agent-presets" }
   | { name: "saved-tasks" }
   | { name: "github-accounts" }
+  | { name: "global-settings" }
   | { name: "new"; savedTaskId?: string }
   | { name: "workspace"; projectId: string };
 
@@ -53,6 +55,7 @@ function routeFromHash(): Route {
   if (hash === "/agent-presets") return { name: "agent-presets" };
   if (hash === "/saved-tasks") return { name: "saved-tasks" };
   if (hash === "/github-accounts") return { name: "github-accounts" };
+  if (hash === "/global-settings") return { name: "global-settings" };
   const savedTaskEditMatch = hash.match(/^\/saved-tasks\/([^/]+)\/edit$/);
   if (savedTaskEditMatch) {
     return {
@@ -84,6 +87,7 @@ function pathForRoute(route: Route): string {
   if (route.name === "agent-presets") return "/agent-presets";
   if (route.name === "saved-tasks") return "/saved-tasks";
   if (route.name === "github-accounts") return "/github-accounts";
+  if (route.name === "global-settings") return "/global-settings";
   return "/projects";
 }
 
@@ -203,6 +207,7 @@ function GlobalHeader({ route }: { route: Route }) {
             </div>
           </div>
           <div className="global-nav-actions">
+            <a className="global-header-link" href="#/global-settings" aria-current={route.name === "global-settings" ? "page" : undefined} onClick={closeMenus}>全局设置</a>
             <a className="global-header-link" href="#/github-accounts" aria-current={route.name === "github-accounts" ? "page" : undefined} onClick={closeMenus}>
               GitHub 账号
             </a>
@@ -342,6 +347,7 @@ function AppContent() {
         {route.name === "github-accounts" && (
           <GitHubAccountManagementPage onBack={() => navigate(pathForRoute(githubReturnRouteRef.current))} />
         )}
+        {route.name === "global-settings" && <GlobalSettings />}
         {route.name === "workspace" && (
           <WorkspacePage
             projectId={route.projectId}
