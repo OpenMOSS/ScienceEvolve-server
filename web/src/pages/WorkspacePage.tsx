@@ -104,6 +104,7 @@ import {
   ErrorPanel,
   OverallProgressBar,
   PageLoader,
+  WorkspaceLoader,
   StatusBadge
 } from "../components/Common";
 import { ProjectInteractionComposer } from "../components/ProjectInteractionComposer";
@@ -3737,7 +3738,7 @@ export function WorkspacePage({
   ) : null;
 
   if (!project && projectLoading) {
-    return <PageLoader label="正在进入科研工作台…" />;
+    return <WorkspaceLoader />;
   }
   if (!project) {
     return (

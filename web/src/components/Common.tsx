@@ -179,6 +179,17 @@ export function PageLoader({ label = "正在加载…" }: { label?: string }) {
   );
 }
 
+export function WorkspaceLoader() {
+  return (
+    <main className="workspace-entry-loader" role="status">
+      <div className="workspace-entry-identity">
+        <Brand compact />
+        <p>正在进入科研工作台…</p>
+      </div>
+    </main>
+  );
+}
+
 export function ErrorPanel({
   title = "暂时无法加载",
   message,

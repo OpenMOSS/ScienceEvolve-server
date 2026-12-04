@@ -9,7 +9,7 @@ import {
   type ReactNode
 } from "react";
 import { ChevronDown, Database, Menu, Network, Plus, Save, X } from "lucide-react";
-import { Brand, Button, ErrorPanel, PageLoader } from "./components/Common";
+import { Brand, Button, ErrorPanel, PageLoader, WorkspaceLoader } from "./components/Common";
 import { ProjectListPage } from "./pages/ProjectListPage";
 import { ProjectExplainerAssistantProvider } from "./components/ProjectExplainerAssistant";
 
@@ -307,7 +307,7 @@ function AppContent() {
     <div className="app-shell">
       {route.name !== "workspace" && <GlobalHeader route={route} />}
 
-      <Suspense fallback={<PageLoader label={route.name === "workspace" ? "正在进入科研工作台…" : "正在准备科研界面…"} />}>
+      <Suspense fallback={route.name === "workspace" ? <WorkspaceLoader /> : <PageLoader label="正在准备科研界面…" />}>
         {(route.name === "projects" || route.name === "saved-tasks" || preserveProjectsForGitHub) && (
           <div hidden={preserveProjectsForGitHub}>
           <ProjectListPage
