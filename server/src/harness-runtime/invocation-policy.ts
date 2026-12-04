@@ -1,3 +1,4 @@
+import { withGlobalSystemPrompt } from "../global-system-prompt.js";
 import { selectedSkillInstructions } from "./selected-skills.js";
 import { nativeInputReferences } from "./filesystem-authority.js";
 import { MAIN_SYSTEM_PROMPT, normalizeNativeToolGuidance } from "../prompt.js";
@@ -58,6 +59,11 @@ export function compileWorkflowPrompt(
   policy: InvocationPolicy,
   options: { inlineInbox?: string; recoveryNote?: string } = {}
 ): string {
+  return withGlobalSystemPrompt(workflowPrompt(request, inputs, policy, options));
+}
+
+function workflowPrompt(request: AgentRunRequest, inputs: InvocationInputs, policy: InvocationPolicy,
+  options: { inlineInbox?: string; recoveryNote?: string }): string {
   if (request.kind === "main" && request.resumeThreadId && request.terminalControlRepair) {
     const rejection = request.terminalControlRepair.rejectedAction;
     const targets = request.control?.mainCapabilities?.routeCandidates ?? request.control?.candidates;

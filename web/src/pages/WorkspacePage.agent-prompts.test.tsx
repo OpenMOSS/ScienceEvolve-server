@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { getCatalog, getHarnessPrompt, getRecommendationExplainerConfig } from "../api";
+import { getHarnessPrompt, getRecommendationExplainerConfig } from "../api";
 import { runtimeProjectFixture } from "../test/runtime-project";
 import type { HarnessCatalogEntry } from "../types";
 import { AgentModelEditor } from "./WorkspacePage";
@@ -21,7 +21,7 @@ beforeEach(() => {
   }));
 });
 
-it("shows project Agent prompt sources for the latest unsaved model without including them in applied configuration", async () => {
+it("edits project Agent instructions without fetching fixed prompts", async () => {
   const project = runtimeProjectFixture();
   for (const [role, config] of Object.entries(project.agents)) {
     Object.assign(config, { harness: "codex", model: "native-a", instructions: `USER_${role}` });
@@ -34,17 +34,10 @@ it("shows project Agent prompt sources for the latest unsaved model without incl
       capabilities: { skills: true, mcp: true, webSearch: true } } as HarnessCatalogEntry],
     onClose: vi.fn(), onAddSkill: vi.fn(), onApply: apply };
   const view = render(<AgentModelEditor {...props} />);
-  const main = screen.getByRole("region", { name: "main 提示词来源" });
-  expect(within(main).getByLabelText("System Prompt")).toHaveValue("FIXED_MAIN_SYSTEM");
-  expect(within(main).getByLabelText("System Prompt")).toHaveAttribute("readonly");
-  expect(getCatalog).not.toHaveBeenCalled();
-  const idea = screen.getByRole("region", { name: "idea 提示词来源" });
-  expect(within(idea).getByLabelText("System Prompt")).toHaveProperty("value", expect.stringContaining("ScienceEvolve permission mode:"));
-  await waitFor(() => expect(within(idea).getByLabelText("Harness Prompt")).toHaveValue("NATIVE_native-a"));
-  expect(within(idea).getByLabelText("Harness Prompt")).toBeVisible();
+  expect(screen.queryByLabelText("System Prompt")).toBeNull();
 
   fireEvent.change(screen.getByLabelText("idea模型"), { target: { value: "native-b" } });
-  await waitFor(() => expect(within(idea).getByLabelText("Harness Prompt")).toHaveValue("NATIVE_native-b"));
+  expect(screen.queryByLabelText("Harness Prompt")).toBeNull();
   expect(project.agents.idea.model).toBe("native-a");
   expect(apply).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("idea自定义 Prompt"), { target: { value: "EDITED_USER_INSTRUCTIONS" } });
@@ -56,6 +49,5 @@ it("shows project Agent prompt sources for the latest unsaved model without incl
 
   view.rerender(<AgentModelEditor {...props} saving />);
   expect(screen.getByLabelText("idea自定义 Prompt")).toBeDisabled();
-  expect(within(idea).getByLabelText("Harness Prompt")).toHaveAttribute("readonly");
-  expect(within(idea).getByLabelText("Harness Prompt")).toBeVisible();
+  expect(getHarnessPrompt).not.toHaveBeenCalled();
 });

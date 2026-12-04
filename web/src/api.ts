@@ -2443,3 +2443,8 @@ export async function getHarnessPrompt(config: AgentConfig, signal?: AbortSignal
       mcpServers: config.mcpServers.map(server => server.name) })
   }) as import("./types").HarnessPromptResult;
 }
+export async function globalSystemPrompt(text?: string) {
+  return await request("/api/settings/system-prompt", text === undefined ? undefined : {
+    method: "PUT", body: JSON.stringify({ text })
+  }) as { text: string };
+}

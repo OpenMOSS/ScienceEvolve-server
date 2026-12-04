@@ -1,3 +1,4 @@
+import { configureGlobalSystemPrompt } from "./global-system-prompt.js";
 import {
   constants as fsConstants,
   existsSync,
@@ -44,6 +45,7 @@ import {
 async function main(): Promise<void> {
   loadLocalEnv();
   const config = loadConfig();
+  configureGlobalSystemPrompt(config.dataDir);
   const inspireBin = await resolveExecutable(config.inspireBin);
   const boundProjectId = process.env.SCIENCEEVOLVE_BOUND_SDK_PROJECT;
   const resolveProjectWorkspace = async (id: string): Promise<string | undefined> => {
