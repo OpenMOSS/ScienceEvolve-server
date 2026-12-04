@@ -1,5 +1,4 @@
 import { ScionInput, ScionSelect, ScionSwitch, ScionTextarea } from "../ScionSettings";
-import { AgentPromptPanels } from "./AgentPromptPanels";
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Eye, FileText, GitBranch, Github, Globe2, LockKeyhole, Pencil, Plus, Settings2, Trash2, X } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type RefObject } from "react";
 import type {
@@ -454,7 +453,6 @@ export function CanvasInspector({
           </section>
         </div>
         <div className="agent-config-content" hidden={useAgentSections && activeAgentSection !== "tools"}>
-          <AgentPromptPanels key={node.name} agentId={node.name} agent={{ ...agent, harness: selectedHarnessId }} />
           <section className="form-section"><h3 className="section-title"><FileText size={14} />用户 Prompt</h3><DraftTextarea key={node.name} draftPath={["agents", node.name, "instructions"]} value={agent.instructions} onCommit={(value) => onAgentPatch?.({ instructions: value })} rows={4} maxLength={20_000} disabled={readOnly} agentId={node.name} onToolsPatch={onAgentPatch} toolApplyNotice={toolRecommendationApplyNotice} /></section>
           <section className="form-section agent-runtime-section">
             <h3 className="section-title"><span>Skill</span><small><SkillCount agent={agent} /> 项</small></h3>

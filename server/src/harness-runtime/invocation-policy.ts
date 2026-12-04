@@ -1,7 +1,7 @@
-import { withGlobalSystemPrompt } from "../global-system-prompt.js";
+import { runtimeSystemPrompt, withGlobalSystemPrompt } from "../global-system-prompt.js";
 import { selectedSkillInstructions } from "./selected-skills.js";
 import { nativeInputReferences } from "./filesystem-authority.js";
-import { MAIN_SYSTEM_PROMPT, normalizeNativeToolGuidance } from "../prompt.js";
+import { normalizeNativeToolGuidance } from "../prompt.js";
 import type { AgentConfig, AgentRunRequest } from "../types.js";
 import type {
   HarnessDescriptor,
@@ -10,7 +10,6 @@ import type {
 } from "./contracts.js";
 import { HarnessRuntimeError } from "./errors.js";
 import { resolvedMcpServers } from "../mcp-directory.js";
-import { PERMISSION_PROMPTS } from "../internal/shared/agent-permission-prompts.js";
 export { sessionRecoveryNote } from "../internal/shared/session-recovery.js";
 
 export function compileInvocationPolicy(
@@ -20,7 +19,7 @@ export function compileInvocationPolicy(
 ): InvocationPolicy {
   return {
     permission: request.permission,
-    constraintPrompt: PERMISSION_PROMPTS[request.permission],
+    constraintPrompt: runtimeSystemPrompt(request.permission),
     skillPaths: uniqueNonEmpty(request.skillPaths),
     autoSkillPaths: uniqueNonEmpty(request.autoSkillPaths ?? []),
     // Only the invocation-bound runtime may supply this built-in endpoint.
@@ -81,7 +80,7 @@ function workflowPrompt(request: AgentRunRequest, inputs: InvocationInputs, poli
     !mechanismTurn ? request.siiResumePrompt : undefined
   ].filter(Boolean).join("\n\n");
   return [
-    request.agent === "main" && request.kind === "main" ? MAIN_SYSTEM_PROMPT : undefined,
+    request.agent === "main" && request.kind === "main" ? runtimeSystemPrompt("main") : undefined,
     policy.constraintPrompt,
     nativeInputReferences(inputs),
     (request.project.agents[request.agent].harness ?? "codex") === "codex"

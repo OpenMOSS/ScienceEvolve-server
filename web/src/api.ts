@@ -2443,8 +2443,14 @@ export async function getHarnessPrompt(config: AgentConfig, signal?: AbortSignal
       mcpServers: config.mcpServers.map(server => server.name) })
   }) as import("./types").HarnessPromptResult;
 }
-export async function globalSystemPrompt(text?: string) {
-  return await request("/api/settings/system-prompt", text === undefined ? undefined : {
+export type SystemPromptRole = "main" | "workspace" | "compute" | "yolo";
+export type SystemPromptValues = Record<SystemPromptRole, string>;
+export async function getSystemPrompts() {
+  return await request("/api/settings/system-prompt") as { prompts: SystemPromptValues; defaults: SystemPromptValues; text: string };
+}
+export async function saveSystemPrompt(role: SystemPromptRole | "legacy", text: string) {
+  const suffix = role === "legacy" ? "" : "/" + role;
+  return await request("/api/settings/system-prompt" + suffix, {
     method: "PUT", body: JSON.stringify({ text })
   }) as { text: string };
 }

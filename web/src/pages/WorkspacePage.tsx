@@ -117,7 +117,6 @@ import { AgentToolRecommendation } from "../components/AgentToolRecommendation";
 import { ProjectAuthorizationNotice } from "../components/ProjectAuthorizationNotice";
 import { ProjectServiceFailureNotice } from "../components/ProjectServiceFailureNotice";
 import { withProjectAuthorizationWaiting } from "../lib";
-import { AgentPromptPanels } from "../components/workflow-canvas/AgentPromptPanels";
 import { readCachedResource } from "../resource-cache";
 import { ExperimentMcpControl } from "../components/ExperimentMcpControl";
 import { ExplainerRecommendationSettings, RecommendationProvider } from "../components/RecommendationContext";
@@ -935,7 +934,6 @@ export function AgentModelEditor({
   skills,
   mcpDirectory,
   defaultPrompts,
-  mainSystemPrompt,
   saving,
   error,
   notice,
@@ -950,7 +948,6 @@ export function AgentModelEditor({
   skills: SkillDefinition[];
   mcpDirectory: FixedMcpDefinition[];
   defaultPrompts: Record<string, string>;
-  mainSystemPrompt: string;
   saving: boolean;
   error: string;
   notice: string;
@@ -1535,9 +1532,6 @@ export function AgentModelEditor({
                 </button>
                 <div className="agent-runtime-config-details">
                   <div className="agent-runtime-prompt-control">
-                    <AgentPromptPanels agentId={role} agent={{ ...recommendationAgents[role],
-                      harness: project.agents[role].harness ?? catalogDefaultHarnessId(harnesses) }}
-                      mainSystemPrompt={mainSystemPrompt} />
                     <span className="agent-prompt-label">
                       <span>
                         <FileText size={14} />
@@ -3151,7 +3145,6 @@ export function WorkspacePage({
   const [recommendationGateways, setRecommendationGateways] = useState<GatewayRecord[]>([]);
   const [skillOptions, setSkillOptions] = useState<SkillDefinition[]>([]);
   const [agentPromptDefaults, setAgentPromptDefaults] = useState<Record<string, string>>({});
-  const [mainSystemPrompt, setMainSystemPrompt] = useState("");
   const [mcpDirectory, setMcpDirectory] = useState<FixedMcpDefinition[]>([]);
   const [modelEditorOpen, setModelEditorOpen] = useState(false);
   const [workflowAdjustmentOpen, setWorkflowAdjustmentOpen] = useState(false);
@@ -3496,7 +3489,6 @@ export function WorkspacePage({
         setRecommendationGateways(catalog.gateways ?? []);
         setSkillOptions(catalog.skills.filter((skill) => !isLarkSkill(skill)));
         setAgentPromptDefaults(catalog.agentPrompts);
-        setMainSystemPrompt(catalog.mainSystemPrompt ?? "");
         setMcpDirectory(catalog.mcpDirectory ?? []);
       })
       .catch(() => {
@@ -4423,7 +4415,6 @@ export function WorkspacePage({
           skills={skillOptions}
           mcpDirectory={mcpDirectory}
           defaultPrompts={agentPromptDefaults}
-          mainSystemPrompt={mainSystemPrompt}
           saving={modelUpdateLoading}
           error={modelUpdateError}
           notice={modelUpdateNotice}
