@@ -380,6 +380,9 @@ describe("WorkflowCanvasRuntime fixed preview", () => {
     vi.mocked(searchTreeRequest).mockClear();
     render(<WorkflowCanvasRuntime project={project} events={events} />);
     const entry = screen.getByRole("button", { name: "查看项目搜索树" });
+    const actions = within(screen.getByRole("group", { name: "运行流程操作" }));
+    expect(actions.getAllByRole("button")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "历史回顾" })).toBe(actions.getByRole("button", { name: "历史回顾" }));
     expect(entry).toBeDisabled();
     expect(entry).toHaveTextContent("搜索树 · 未启用");
     expect(entry).toHaveAttribute("title", expect.stringContaining("创建时未启用搜索树"));
