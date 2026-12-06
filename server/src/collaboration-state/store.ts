@@ -2,7 +2,7 @@ import { projectScheduler } from "../internal/shared/project-runtime-status.js";
 import { assistanceDeliveryText, assistanceReceiptChange, sameAssistanceTask, assistancePrompt, assistanceUpdate, assertAssistanceImmutable,
   conversationId, conversationPrompt, conversationView, conversationWorkflowRequestId, isUserConversation, nativeMainMessageText, type MainConversationRecord, type MainInboxRecord,
   type MainAssistanceRecord, type MainAssistanceOrigin } from "../main-assistance.js";
-import { assertAgentGateConfigurationUnchanged, requireGateChoice, gateFeedback, gateRunId, prepareGateRun, type GateRun } from "../workflow-gate.js";
+import { assertAgentGateConfigurationUnchanged, requireGateChoice, gateFeedback, gateRunId, prepareGateRun, codeGateRepairTaskId, codeGateRepairRequirement, WorkflowGateRepairError, type GateRun, type GateShellOutput } from "../workflow-gate.js";
 import { failureAttemptHistory, failureAttemptKey, summarizeFailureAttempts } from "../internal/shared/failure-attempt-history.js";
 import { createHash, randomUUID } from "node:crypto";
 import { MAX_TASK_REPAIR_WAKEUPS } from "../task-supervision.js";
@@ -3866,18 +3866,20 @@ export class CollaborationStateDatabase {
         for (const globalMain of group.parentGroupRunId ? [false] : [false, true]) {
           const managerAgentId = globalMain ? "main" : group.leaderAgentId;
           const subtree = this.scopedGroupScopeIds(input.projectId, groupRunId);
-          const candidates = globalMain ? this.scopedRecoveryCandidates(input.projectId, groupRunId, true)
+          const candidates = globalMain || input.automaticRecovery ? this.scopedRecoveryCandidates(input.projectId, groupRunId, globalMain)
             .filter(candidate => !candidate.pendingOperation)
             : retainedCandidates.filter(candidate => subtree.has(candidate.originGroupRunId));
           for (const purpose of ["plan", "recover"] as const) {
             const pending = candidates.filter(candidate => purpose === "plan"
-              ? candidate.kind === "plan" && candidate.originGroupRunId === groupRunId : candidate.kind !== "plan");
+              ? candidate.kind === "plan" && candidate.originGroupRunId === groupRunId : candidate.kind !== "plan" &&
+                !(input.automaticRecovery && this.scopedApplicationRecoveryExhausted(input.projectId, groupRunId, candidate, globalMain)));
             if (!pending.length || purpose === "plan" && (globalMain || this.scopedGroupPlan(input.projectId, groupRunId))) continue;
             const repairScopeKey = createHash("sha256").update(JSON.stringify([groupRunId, managerAgentId, purpose, null, globalMain])).digest("hex");
             const exhausted = this.scopedManagementFailures(input.projectId, true).some(failure =>
               failure.groupRunId === groupRunId && failure.managerAgentId === managerAgentId &&
               failure.globalMain === globalMain && failure.purpose === purpose && failure.exhausted);
-            if (this.scopedManagementRepairCount(input.projectId, repairScopeKey) < MAX_TASK_REPAIR_WAKEUPS && !exhausted) continue;
+            if (this.scopedManagementRepairCount(input.projectId, repairScopeKey) < MAX_TASK_REPAIR_WAKEUPS && !exhausted &&
+              !pending.some(candidate => this.scopedApplicationRecoveryExhausted(input.projectId, groupRunId, candidate, globalMain))) continue;
             const turn = turns.filter(turn => turn.groupRunId === groupRunId && turn.agentId === managerAgentId && turn.globalMain === globalMain)
               .sort((left, right) => left.coordinatorEpoch - right.coordinatorEpoch).at(-1);
             if (!turn || turn.status !== "released") {
@@ -4878,6 +4880,9 @@ export class CollaborationStateDatabase {
         !(input.globalMain ? ["retry", "skip"] : ["retry", "escalate", "close_worktree"]).includes(action.operation)) {
         throw new CollaborationStateError("INVALID_STATE_TRANSITION", "Leader may coordinate direct failures only; skipping remains Main-only");
       }
+      if (this.scopedApplicationRecoveryExhausted(input.projectId, input.groupRunId, candidate, input.globalMain === true))
+        throw new CollaborationStateError("INVALID_STATE_TRANSITION", "Applying recovery decisions for this arrival exhausted its budget; explicitly resume after repair",
+          { invalidField: "arrivalRequestId", failedArrivalRequestId: candidate.failedArrivalRequestId, ownershipEpoch: candidate.ownershipEpoch });
       const option = this.scopedRecoveryOptions(input.projectId, input.groupRunId, input.globalMain, [candidate])[0]!;
       if (!option.allowedOperations.includes(action.operation))
         throw new CollaborationStateError("INVALID_STATE_TRANSITION",
@@ -6492,8 +6497,8 @@ export class CollaborationStateDatabase {
       ).map(event => ({ ownershipEpoch: Number(event.payload.ownershipEpoch), reason: String(event.payload.reason),
         occurredAt: event.ts, seq: event.seq }));
       const applicationFailures = decisions.filter(event => event.type === "scoped.recovery.application.failed" &&
-        (failure.incidentId ? event.payload.incidentId === failure.incidentId
-          : event.payload.executionId === failure.executionId && event.payload.failedOwnershipEpoch === failure.ownershipEpoch))
+        event.payload.failedOwnershipEpoch === failure.ownershipEpoch && (failure.incidentId
+          ? event.payload.incidentId === failure.incidentId : event.payload.executionId === failure.executionId))
         .map(event => ({ reason: String(event.payload.reason), occurredAt: event.ts, seq: event.seq,
           managerGroupRunId: String(event.payload.groupRunId), managerInvocationId: String(event.invocationId),
           callId: String((event.payload.envelope as ControlActionEnvelope).callId), globalMain: event.payload.globalMain === true }));
@@ -6653,13 +6658,52 @@ export class CollaborationStateDatabase {
 
   scopedManagementRecoveryBlocked(projectId: string, groupRunId: string, candidate: ScopedRecoveryCandidate,
     globalMain = false): boolean {
-    return this.scopedManagementSupervisionEnded(projectId, groupRunId, "recover", globalMain) ||
+    return this.scopedApplicationRecoveryExhausted(projectId, groupRunId, candidate, globalMain) ||
+      this.scopedManagementSupervisionEnded(projectId, groupRunId, "recover", globalMain) ||
       this.scopedManagementFailures(projectId, true).some((failure) =>
       failure.groupRunId === groupRunId && failure.globalMain === globalMain && failure.exhausted &&
       failure.failedArrivalRequestId === candidate.failedArrivalRequestId &&
       failure.ownershipEpoch === candidate.ownershipEpoch &&
       (candidate.incidentId ? failure.incidentId === candidate.incidentId : failure.executionId === candidate.executionId)
     );
+  }
+
+  private scopedApplicationRecoveryExhausted(projectId: string, groupRunId: string, candidate: ScopedRecoveryCandidate,
+    globalMain: boolean): boolean {
+    const failures = candidate.applicationFailures?.filter(failure => failure.managerGroupRunId === groupRunId && failure.globalMain === globalMain);
+    if (!failures || failures.length < SCOPED_MANAGEMENT_RECOVERY_BUDGET) return false;
+    // A timer can reopen a failed native turn. Only an explicit grant for
+    // this retained arrival can renew the budget for applying its decisions.
+    const grant = this.database.prepare(`SELECT max(resume.seq) AS seq FROM project_events resume
+      WHERE resume.project_id = ? AND resume.event_type = 'scoped.management.recovery.resumed'
+        AND json_extract(resume.payload_json, '$.explicitUserResume') = 1
+        AND json_extract(resume.payload_json, '$.groupRunId') = ?
+        AND json_extract(resume.payload_json, '$.globalMain') = ?
+        AND json_extract(resume.payload_json, '$.purpose') = 'recover'
+        AND EXISTS (SELECT 1 FROM json_each(resume.payload_json, '$.candidates') candidate
+          WHERE json_extract(candidate.value, '$.failedArrivalRequestId') = ?
+            AND json_extract(candidate.value, '$.ownershipEpoch') = ?
+            AND json_extract(candidate.value, '$.executionId') IS ?
+            AND json_extract(candidate.value, '$.incidentId') IS ?)`)
+      .get(projectId, groupRunId, globalMain ? 1 : 0, candidate.failedArrivalRequestId, candidate.ownershipEpoch,
+        candidate.executionId ?? null, candidate.incidentId ?? null) as Row;
+    return failures[failures.length - SCOPED_MANAGEMENT_RECOVERY_BUDGET]!.seq > Number(grant.seq ?? 0);
+  }
+
+  scopedManageableRecoveryCandidates(projectId: string, groupRunId: string, globalMain = false) {
+    return this.scopedRecoveryCandidates(projectId, groupRunId, globalMain)
+      .filter(candidate => !this.scopedApplicationRecoveryExhausted(projectId, groupRunId, candidate, globalMain));
+  }
+
+  scopedApplicationRecoveryBlocker(projectId: string, rootGroupRunId: string) {
+    const candidates = this.scopedRecoveryCandidates(projectId, rootGroupRunId, true);
+    if (!candidates.length || candidates.some(candidate => candidate.pendingOperation ||
+      !this.scopedApplicationRecoveryExhausted(projectId, rootGroupRunId, candidate, true))) return undefined;
+    for (const groupRunId of this.scopedGroupScopeIds(projectId, rootGroupRunId)) {
+      if (this.scopedRecoveryCandidates(projectId, groupRunId).length) return undefined;
+    }
+    return { arrivalIds: candidates.map(candidate => candidate.failedArrivalRequestId),
+      reason: candidates[0]!.applicationFailures!.at(-1)!.reason };
   }
 
   recordScopedManagementFailure(input: ClaimScopedLeaderTurnInput & {
@@ -9107,12 +9151,6 @@ export class CollaborationStateDatabase {
     const executionId = requiredString(input.executionId, "executionId");
     const taskId = requiredString(input.taskId, "taskId");
     const expectedBranch = `executions/${executionId}`;
-    if (input.executionBranch !== undefined && input.executionBranch !== expectedBranch) {
-      throw new CollaborationStateError(
-        "INVALID_STATE_TRANSITION",
-        `Standalone execution branch must be ${expectedBranch}`
-      );
-    }
     const result = this.mutateProject<{
       task: WorkTask;
       execution: MemberExecution;
@@ -9159,6 +9197,19 @@ export class CollaborationStateDatabase {
         head.git_state_json,
         { enabled: false, status: "disabled" }
       );
+      const node = this.requiredNode(input.nodeRunId, input.projectId);
+      const gate = node.gate_run_id ? this.workflowGate(input.projectId, String(node.gate_run_id)) : undefined;
+      const gateRepair = gate && taskId === codeGateRepairTaskId(gate.id);
+      const source = gateRepair && gate.origin.executionId ? this.requiredExecution(gate.origin.executionId, input.projectId) : undefined;
+      if (gateRepair && (node.node_kind !== "gate" || gate.status !== "prepared" || gate.gate.verifier.kind !== "code" ||
+        gate.origin.scopeId || gate.origin.sourceRunId !== node.source_node_run_id || gate.executorAgentId !== input.agentId ||
+        gate.origin.workspacePath !== input.worktreePath || source?.status !== "succeeded" ||
+        source.node_run_id !== gate.origin.sourceRunId || source.agent_id !== input.agentId || source.worktree_path !== input.worktreePath ||
+        source.execution_branch !== (input.executionBranch ?? null))) {
+        throw new WorkflowGateRepairError("Gate repair task no longer matches its completed predecessor");
+      }
+      if (!gateRepair && input.executionBranch !== undefined && input.executionBranch !== expectedBranch)
+        throw new CollaborationStateError("INVALID_STATE_TRANSITION", `Standalone execution branch must be ${expectedBranch}`);
       if (git.enabled !== Boolean(input.executionBranch) || (git.enabled && git.status !== "ready")) {
         throw new CollaborationStateError(
           "INVALID_STATE_TRANSITION",
@@ -9166,8 +9217,6 @@ export class CollaborationStateDatabase {
           { gitStatus: git.status }
         );
       }
-      const node = this.requiredNode(input.nodeRunId, input.projectId);
-      const gate = node.gate_run_id ? this.workflowGate(input.projectId, String(node.gate_run_id)) : undefined;
       const configuredDecision = node.node_kind === "gate" && gate?.status === "result" && gate.decisionAgentId === input.agentId;
       if (
         !["agent", "gate"].includes(String(node.node_kind)) ||
@@ -10079,6 +10128,26 @@ export class CollaborationStateDatabase {
     return { output: execution.output };
   }
 
+  codeGateRepairJournal(projectId: string, executionId: string): GateRun | undefined {
+    const execution = this.requiredExecution(executionId, projectId);
+    if (!String(execution.task_id).startsWith(codeGateRepairTaskId("gate_"))) return undefined;
+    const node = this.requiredNode(String(execution.node_run_id), projectId);
+    if (!node.gate_run_id || execution.task_id !== codeGateRepairTaskId(String(node.gate_run_id)))
+      throw new WorkflowGateRepairError("The Gate repair task lost its original Gate run binding");
+    const run = this.workflowGate(projectId, String(node.gate_run_id));
+    if (node.node_kind !== "gate" || !run || run.gate.verifier.kind !== "code" || !run.origin.executionId ||
+      run.gate.id !== node.node_id || run.origin.sourceRunId !== node.source_node_run_id ||
+      run.id !== gateRunId(run.origin, run.gate.id) || run.origin.projectId !== projectId || run.origin.scopeId ||
+      run.executorAgentId !== execution.agent_id || run.origin.agentId !== execution.agent_id || executionId === run.origin.executionId ||
+      execution.worktree_path !== run.origin.workspacePath)
+      throw new WorkflowGateRepairError("The Gate repair task lost its frozen predecessor or executor binding");
+    const source = this.requiredExecution(run.origin.executionId, projectId);
+    if (source.status !== "succeeded" || source.agent_id !== run.executorAgentId || source.node_run_id !== run.origin.sourceRunId ||
+      execution.execution_branch !== source.execution_branch || source.worktree_path !== run.origin.workspacePath)
+      throw new WorkflowGateRepairError("The Gate repair requires its original succeeded source execution");
+    return run;
+  }
+
   completeExecution(input: {
     projectId: string;
     executionId: string;
@@ -10106,7 +10175,17 @@ export class CollaborationStateDatabase {
         input.executionId,
         input.ownershipEpoch
       );
-      if (current.execution_branch === null) {
+      const repair = this.codeGateRepairJournal(input.projectId, input.executionId);
+      const retirement = this.pendingExecutionRetirement(input.projectId, input.executionId, input.ownershipEpoch);
+      if (repair) {
+        const missing = codeGateRepairRequirement(repair);
+        const stop = input.stopEvidence;
+        if (missing || stop?.nativeStopConfirmed !== true || stop.executionId !== input.executionId ||
+          stop.invocationId !== current.invocation_id || stop.ownershipEpoch !== input.ownershipEpoch ||
+          !stop.observation || typeof stop.observation !== "object" || head.active_node_run_id !== current.node_run_id ||
+          !retirement || retirement.output !== input.output)
+          throw new WorkflowGateRepairError(missing ?? "The Gate repair requires its active execution, prepared return and confirmed native stop");
+      } else if (current.execution_branch === null) {
         const identity = input.ownershipEpoch === 1 ? input.executionId : `${input.executionId}-epoch-${input.ownershipEpoch}`;
         const completion = this.eventByRequestId(input.projectId, `workspace-finish:${identity}`);
         const returned = this.eventByRequestId(input.projectId, `workspace-return:${identity}`);
@@ -10126,7 +10205,6 @@ export class CollaborationStateDatabase {
           `Execution cannot return from ${String(current.status)}`
         );
       }
-      const retirement = this.pendingExecutionRetirement(input.projectId, input.executionId, input.ownershipEpoch);
       if ((retirement !== undefined) !== (input.stopEvidence !== undefined) || this.projectCancellationIntent(input.projectId))
         throw new CollaborationStateError("INVALID_STATE_TRANSITION", "Execution retirement must settle the prepared return with its Stop observation");
       const timestamp = this.isoNow();
@@ -16721,6 +16799,26 @@ export class CollaborationStateDatabase {
     return row ? JSON.parse(String(row.payload_json)) as GateRun : undefined;
   }
 
+  workflowGateShellOutput(projectId: string, gateRunId: string, resultHash: string): GateShellOutput | undefined {
+    const record = this.eventByRequestId(projectId, `gate-shell:${gateRunId}:${resultHash}`);
+    if (!record) return undefined;
+    if (record.type !== "workflow.gate.shell-output") throw new Error("Unexpected event for a Gate Shell output");
+    return record.payload.output as GateShellOutput;
+  }
+
+  recordWorkflowGateShellOutput(projectId: string, gateRunId: string, resultHash: string, output: GateShellOutput): void {
+    this.mutateProject(projectId, undefined, head => {
+      if (this.workflowGateShellOutput(projectId, gateRunId, resultHash)) return { changed: false, value: undefined };
+      const run = this.workflowGate(projectId, gateRunId);
+      if (!run || run.status !== "prepared" || run.gate.verifier.kind !== "code")
+        throw new Error("A Shell output can only be recorded for its prepared code Gate");
+      this.insertEvent(head, { projectId, eventId: `evt_${randomUUID()}`, requestId: `gate-shell:${gateRunId}:${resultHash}`,
+        type: "workflow.gate.shell-output", ts: this.isoNow(), agentId: run.executorAgentId,
+        invocationId: output.evidence.invocationId, payload: { gateRunId, resultHash, output } });
+      return { changed: true, value: undefined };
+    });
+  }
+
   workflowGates(projectId: string): GateRun[] {
     this.assertOpen();
     return (this.database.prepare(`SELECT payload_json FROM project_events WHERE project_id=? AND event_type='workflow.gate.updated'
@@ -18616,6 +18714,67 @@ export class CollaborationStateDatabase {
     return this.readTransaction(() => this.projectStateInSnapshot(projectId));
   }
 
+  projectSummaryProjection(projectId: string) {
+    return this.readTransaction(() => {
+      const scheduling = this.projectSchedulingState(projectId);
+      if (!scheduling) return undefined;
+      const failureAttempts = this.failureAttempts(projectId);
+      return {
+        ...scheduling,
+        workflowRevision: this.head(projectId).workflow_revision,
+        git: this.gitWithWorktreeCapacity(projectId, scheduling.git),
+        pullRequests: this.projectPullRequests(projectId),
+        failureAttempts,
+        failureSummary: summarizeFailureAttempts(failureAttempts),
+        gitRetryScheduling: this.gitRetryScheduling(projectId),
+        mainExecutionCount: this.agentNativeInvocationCount(projectId, "main")
+      };
+    });
+  }
+
+  committedProjectSummarySnapshot(projectId: string, includeArchived: boolean) {
+    return this.readTransaction(() => {
+      const domain = this.projectStateDomain(projectId);
+      if (!domain || domain.scheduler === "serial") return undefined;
+      const document = this.projectStateDocument(projectId, "project.checkpoint");
+      if (!document) throw new CollaborationStateError("DATABASE_INTEGRITY_FAILED",
+        `Project ${projectId} has no committed checkpoint`, { projectId });
+      const checkpoint = document.value as ProjectState;
+      if (checkpoint.archivedAt && !includeArchived) return null;
+      const projection = this.projectSummaryProjection(projectId);
+      if (!projection) throw new CollaborationStateError("DATABASE_INTEGRITY_FAILED",
+        `Project ${projectId} has no scheduling projection`, { projectId });
+      // This freshly decoded checkpoint only goes to the card reader. Keep
+      // lifecycle and progress facts while omitting detail-only histories.
+      delete checkpoint.collaboration?.formalState;
+      delete checkpoint.collaboration?.businessState;
+      delete checkpoint.taskCompletions;
+      delete checkpoint.scopedManagementFailures;
+      delete checkpoint.scopedManagementTurns;
+      delete checkpoint.operations;
+      return { checkpoint, projection };
+    });
+  }
+
+  private projectPullRequests(projectId: string): PullRequestRecord[] {
+    const rows = this.database.prepare(`
+      SELECT * FROM pull_requests WHERE project_id = ? ORDER BY observed_at, pull_request_id
+    `).all(projectId) as Row[];
+    return rows.map(rowToPullRequest);
+  }
+
+  private gitWithWorktreeCapacity(projectId: string, git: ProjectGitState): ProjectGitState {
+    if (!git.enabled) return git;
+    const retainedWorktreeCount = Number((this.database.prepare(`
+      SELECT COUNT(DISTINCT CASE WHEN length(trim(worktree_path)) > 0 THEN worktree_path END) AS count
+      FROM member_executions WHERE project_id = ?
+    `).get(projectId) as Row).count);
+    return { ...git, capacity: {
+      retainedWorktreeCount, warningThreshold: RETAINED_WORKTREE_WARNING_THRESHOLD,
+      ...(retainedWorktreeCount >= RETAINED_WORKTREE_WARNING_THRESHOLD ? { warning: RETAINED_WORKTREE_CAPACITY_WARNING } : {})
+    } };
+  }
+
   serialProjectSummaryCheckpoint(projectId: string) {
     return this.readTransaction(() => {
       if (this.projectStateDomain(projectId)?.scheduler !== "serial") return undefined;
@@ -18678,9 +18837,6 @@ export class CollaborationStateDatabase {
     `).all(projectId) as Row[];
     const executionRows = this.database.prepare(`
       SELECT * FROM member_executions WHERE project_id = ? ORDER BY queued_at, execution_id
-    `).all(projectId) as Row[];
-    const pullRows = this.database.prepare(`
-      SELECT * FROM pull_requests WHERE project_id = ? ORDER BY observed_at, pull_request_id
     `).all(projectId) as Row[];
     const additionalPullRows = this.database.prepare(`SELECT * FROM standalone_delivery_pull_requests
       WHERE project_id = ? ORDER BY created_at, pull_request_id`).all(projectId) as Row[];
@@ -18758,26 +18914,7 @@ export class CollaborationStateDatabase {
       head.git_state_json,
       { enabled: false, status: "disabled" }
     );
-    const retainedWorktreeCount = Number((this.database.prepare(`
-      SELECT COUNT(DISTINCT CASE
-        WHEN length(trim(worktree_path)) > 0 THEN worktree_path
-        ELSE NULL
-      END) AS count
-      FROM member_executions
-      WHERE project_id = ?
-    `).get(projectId) as Row).count);
-    const git: ProjectGitState = persistedGit.enabled
-      ? {
-          ...persistedGit,
-          capacity: {
-            retainedWorktreeCount,
-            warningThreshold: RETAINED_WORKTREE_WARNING_THRESHOLD,
-            ...(retainedWorktreeCount >= RETAINED_WORKTREE_WARNING_THRESHOLD
-              ? { warning: RETAINED_WORKTREE_CAPACITY_WARNING }
-              : {})
-          }
-        }
-      : persistedGit;
+    const git = this.gitWithWorktreeCapacity(projectId, persistedGit);
     const projection: CredentialFreeProjectStateProjection = {
       id: projectId,
       stateRevision: head.revision,
@@ -18813,7 +18950,7 @@ export class CollaborationStateDatabase {
       } : {}),
       tasks: taskRows.map(rowToTask),
       executions: executionRows.map(rowToExecution),
-      pullRequests: pullRows.map(rowToPullRequest),
+      pullRequests: this.projectPullRequests(projectId),
       ...(additionalPullRows.length ? { additionalPullRequests: additionalPullRows.map(row => ({
         ...parseJson<PullRequestRecord>(row.record_json, {} as PullRequestRecord),
         originalPullRequestId: String(row.original_pull_request_id), ownershipEpoch: Number(row.ownership_epoch)
@@ -19613,6 +19750,15 @@ export class CollaborationStateDatabase {
       WHERE project_id = ? AND agent_id = ? AND event_type = 'agent.native_binding.opened'`)
       .get(projectId, agentId) as Row;
     return Number(row.count);
+  }
+
+  latestExecutionNativeBinding(projectId: string, executionId: string, agentId: string): AgentNativeSessionBinding | undefined {
+    this.assertOpen();
+    const row = this.database.prepare(`SELECT json_extract(payload_json, '$.binding') AS binding FROM project_events
+      WHERE project_id = ? AND event_type = 'agent.native_binding.opened' AND agent_id = ?
+        AND json_extract(payload_json, '$.binding.executionContext.executionId') = ? ORDER BY seq DESC LIMIT 1`)
+      .get(projectId, agentId, executionId) as Row | undefined;
+    return row ? JSON.parse(String(row.binding)) as AgentNativeSessionBinding : undefined;
   }
 
   latestAgentNativeSessionBinding(projectId: string, agentId: string): AgentNativeSessionBinding | undefined {

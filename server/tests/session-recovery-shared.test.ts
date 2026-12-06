@@ -8,7 +8,7 @@ describe("shared Session recovery policy", () => {
     expect(note).toContain("A missing tool response does not mean the operation did not run");
     expect(note).toContain("command output, files, logs, published artifacts, handoff, checkpoint, and Memory.md");
     expect(note).toContain("repeat only the unfinished part");
-    expect(note).toContain("which operation is uncertain");
+    expect(note).toContain("uncertain operation in the handoff");
     expect(note).toContain("Recovery reason: the native Session was replaced");
   });
 });

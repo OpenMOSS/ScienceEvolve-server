@@ -512,7 +512,8 @@ describe("ProjectListPage task overview", () => {
 
   it("opens the first streamed card before the list finishes and only publishes totals on completion", async () => {
     let finish!: (rows: Project[]) => void;
-    vi.mocked(getProjects).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    vi.mocked(getProjects).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockImplementation(() => new Promise(() => {}));
     const onOpen = vi.fn();
     render(<ProjectListPage onCreate={vi.fn()} onOpen={onOpen} />);
     const stream = vi.mocked(getProjects).mock.calls[0][1]!;
@@ -727,15 +728,93 @@ describe("ProjectListPage task overview", () => {
         overallProgress: { ...previous.overallProgress, percent: 100, label: "项目已完成" } };
       cacheProjectList([previous], Date.now());
       let finish!: (rows: Project[]) => void;
-      vi.mocked(getProjects).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue([previous]);
-      vi.mocked(getProjectSummary).mockResolvedValue(completed);
+      vi.mocked(getProjects).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue([completed]);
       await act(async () => { render(<ProjectListPage onCreate={vi.fn()} onOpen={vi.fn()} />); });
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
-      expect(getProjectSummary).toHaveBeenCalledWith(project.id, vi.mocked(getProjects).mock.calls[0][1]!.signal);
+      expect(getProjectSummary).not.toHaveBeenCalled();
       expect(screen.getByText("项目已完成")).toBeVisible();
       await act(async () => finish([previous]));
       expect(screen.getByText("项目已完成")).toBeVisible();
       expect(readCachedProjectList()?.projects[0].overallProgress.percent).toBe(100);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps one current-project read across multiple polls and applies its response after the archive scan finishes", async () => {
+    vi.useFakeTimers();
+    try {
+      const previous = { ...project, updatedAt: "2026-12-01T00:00:00Z" };
+      cacheProjectList([previous], Date.now());
+      let finishList!: (rows: Project[]) => void;
+      let finishCards!: (rows: Project[]) => void;
+      vi.mocked(getProjects).mockImplementationOnce(() => new Promise(resolve => { finishList = resolve; }))
+        .mockImplementationOnce(() => new Promise(resolve => { finishCards = resolve; }));
+      await act(async () => { render(<ProjectListPage onCreate={vi.fn()} onOpen={vi.fn()} />); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(vi.mocked(getProjects).mock.calls.map(([archived]) => archived)).toEqual([true, false]);
+      expect(getProjectSummary).not.toHaveBeenCalled();
+      const cardSignal = vi.mocked(getProjects).mock.calls[1][1]!.signal;
+      await act(async () => finishList([previous]));
+      expect(cardSignal.aborted).toBe(false);
+      await act(async () => finishCards([{ ...previous, title: "新卡片结果", status: "completed", updatedAt: "2026-12-01T00:00:01Z" }]));
+      expect(screen.getByRole("heading", { name: "新卡片结果" })).toBeVisible();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("discovers new and resumed projects during a pending archive scan and keeps them when its older rows arrive", async () => {
+    vi.useFakeTimers();
+    try {
+      const paused = { ...project, status: "paused" as const, updatedAt: "2026-12-01T00:00:00Z" };
+      const resumed = { ...paused, title: "已恢复的项目", status: "running" as const, updatedAt: "2026-12-01T00:00:01Z" };
+      const created = { ...resumed, id: "prj_external", title: "外部新建项目" };
+      cacheProjectList([paused], Date.now());
+      let finishList!: (rows: Project[]) => void;
+      vi.mocked(getProjects).mockImplementationOnce(() => new Promise(resolve => { finishList = resolve; }))
+        .mockResolvedValueOnce([resumed, created]);
+      await act(async () => { render(<ProjectListPage onCreate={vi.fn()} onOpen={vi.fn()} />); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(getProjects).toHaveBeenCalledWith(false, expect.objectContaining({ onProjects: expect.any(Function) }));
+      for (const row of [resumed, created]) expect(screen.getByRole("heading", { name: row.title })).toBeVisible();
+      await act(async () => finishList([paused]));
+      for (const row of [resumed, created]) expect(screen.getByRole("heading", { name: row.title })).toBeVisible();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("reconciles externally archived and deleted projects when they leave the current-project list", async () => {
+    vi.useFakeTimers();
+    try {
+      const removed = { ...project, id: "prj_removed", title: "外部删除" };
+      const archived = { ...project, archivedAt: "2026-12-01T12:00:00Z", updatedAt: "2026-12-01T12:00:00Z" };
+      vi.mocked(getProjects).mockResolvedValueOnce([project, removed]).mockResolvedValueOnce([]).mockResolvedValueOnce([archived]);
+      await act(async () => { render(<ProjectListPage onCreate={vi.fn()} onOpen={vi.fn()} />); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(vi.mocked(getProjects).mock.calls.map(([all]) => all)).toEqual([true, false, true]);
+      expect(readCachedProjectList()?.projects.map(row => [row.id, row.archivedAt])).toEqual([[archived.id, archived.archivedAt]]);
+      expect(screen.queryByRole("heading", { name: removed.title })).not.toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("recovers a failed archive scan and clears refresh errors while keeping the greatest state revision", async () => {
+    vi.useFakeTimers();
+    try {
+      const completed = { ...project, status: "completed" as const, title: "已确认完成",
+        collaboration: { stateRevision: 9 }, updatedAt: "2026-12-01T12:00:00Z" };
+      const stale = { ...project, status: "running" as const, title: "过时运行状态",
+        collaboration: { stateRevision: 8 }, updatedAt: "2026-12-01T12:00:01Z" };
+      const archived = { ...project, id: "prj_archive", archivedAt: "2026-12-01T11:00:00Z" };
+      vi.mocked(getProjects).mockRejectedValueOnce(new Error("初次完整读取失败")).mockResolvedValueOnce([completed, archived])
+        .mockRejectedValueOnce(new Error("当前项目刷新中断")).mockResolvedValueOnce([stale]);
+      await act(async () => { render(<ProjectListPage onCreate={vi.fn()} onOpen={vi.fn()} />); });
+      expect(screen.getByText(/初次完整读取失败/)).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(readCachedProjectList()?.projects).toHaveLength(2);
+      expect(screen.queryByText(/初次完整读取失败/)).not.toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(screen.getByText(/当前项目刷新中断/)).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(screen.queryByText(/当前项目刷新中断/)).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: completed.title })).toBeVisible();
+      expect(screen.queryByRole("heading", { name: stale.title })).not.toBeInTheDocument();
+      expect(vi.mocked(getProjects).mock.calls.map(([all]) => all)).toEqual([true, true, false, false]);
     } finally { vi.useRealTimers(); }
   });
 

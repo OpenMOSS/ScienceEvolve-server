@@ -1191,7 +1191,7 @@ export function createApp(dependencies: AppDependencies) {
       const stateOnly = request.query.view === "state";
       const snapshotSignal = summary || stateOnly ? responseAbortSignal(response) : undefined;
       const read = () => summary ? orchestrator.getProjectSummary(projectId, snapshotSignal)
-        : stateOnly ? orchestrator.getProject(projectId, false, snapshotSignal, true)
+        : stateOnly ? orchestrator.getProject(projectId, false, snapshotSignal)
           : orchestrator.getProject(projectId);
       const getProjectAllowingRecovery = async () => {
         try {

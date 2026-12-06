@@ -84,6 +84,7 @@ async function main(): Promise<void> {
   const skills = new SkillCatalog(config.skillRoots, config.userSkillRoot);
   const explainerSandbox = await resolveExplainerSandboxConfiguration();
   const siiExperiments = new SiiExperimentService({ projectsRoot: storage.projectsDir(), inspireBin,
+    skipProject: projectId => storage.isOfflineWorkflowV2Project(projectId),
     configPath: config.inspireConfigPath, noProxy: config.inspireNoProxy, workspaceRoot: config.inspireWorkspaceRoot,
     knowledgeRoot: path.join(config.skillRoots[0]!, "general", "inspire"),
     refreshMs: Math.max(1000, Number(process.env.SCIENCEEVOLVE_SII_REFRESH_MS) || 30_000) });
@@ -156,6 +157,7 @@ async function main(): Promise<void> {
   const executionSummaries = new ExecutionSummaryService(storage, eventHub,
     (projectId, output, signal) => projectExplainer.summarizeOutput(projectId, output, signal));
   await collaborationRuntime.initialize();
+  if (process.env.SCIENCEEVOLVE_SKIP_WORKFLOW_V2_PROJECTS === "1") await storage.identifyOfflineWorkflowV2Projects();
   siiExperiments.configureDocumentStore(collaborationRuntime.projectStateDocuments());
   await orchestrator.initialize();
   await siiExperiments.start();

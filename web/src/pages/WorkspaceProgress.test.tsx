@@ -661,6 +661,22 @@ describe("Workspace task progress", () => {
     } finally { view.unmount(); vi.useRealTimers(); }
   });
 
+  it("shows both kinds of top-level Gate alongside agents in the project roster", () => {
+    const orchestration = structuredClone(DEFAULT_AGENT_ORCHESTRATION);
+    upgradeLegacyGroups(orchestration);
+    orchestration.gates = [
+      { id: "bundles", name: "提交包检查", verifier: { kind: "code", interpreter: "bash", code: "ls", output: "text" } },
+      { id: "evidenceGate", name: "证据复核", verifier: { kind: "agent", agentId: "review", instructions: "复核证据" } }
+    ];
+    render(<AgentRoster project={{ ...project, orchestration }} events={[]} onEditModels={vi.fn()} onEditGroups={vi.fn()} />);
+    const roster = within(screen.getByLabelText("智能体协作"));
+    expect(roster.getByText("提交包检查")).toBeVisible();
+    expect(roster.getByText("代码 Gate · bash")).toBeVisible();
+    expect(roster.getByText("证据复核")).toBeVisible();
+    expect(roster.getByText("Agent Gate · review")).toBeVisible();
+    expect(roster.getByText("main")).toBeVisible();
+  });
+
   it("renders complete scoped group details from authoritative recursive execution facts", () => {
     const scoped: Project = { ...structuredClone(project), status: "running", phase: "collaboration:running",
       currentAgent: "idea", queuedAgent: undefined };
@@ -1724,6 +1740,17 @@ describe("Workspace task progress", () => {
     expect(results).toHaveAttribute("aria-selected", "true");
     expect(details).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "查看与调整 Workflow" })).toBeEnabled();
+  });
+
+  it("keeps cached workspace panels available and retries a failed detail read", async () => {
+    cacheProjectList([project], Date.now(), true);
+    vi.mocked(getProject).mockRejectedValueOnce(new Error("详情暂不可用")).mockResolvedValue(project);
+    render(<WorkspacePage projectId={project.id} onBack={vi.fn()} />);
+    const tabs = screen.getByRole("tablist", { name: "项目内容" });
+    fireEvent.click(await screen.findByRole("button", { name: "重试加载" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "重试加载" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "查看与调整 Workflow" })).toBeEnabled());
+    expect(screen.getByRole("tablist", { name: "项目内容" })).toBe(tabs);
   });
 
   it("reports a failed direct link without leaving the workspace in its loading state", async () => {

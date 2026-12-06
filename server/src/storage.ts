@@ -384,6 +384,32 @@ interface PendingCheckpoint {
 }
 
 export class ProjectStorage {
+  private readonly offlineWorkflowV2Projects = new Set<string>();
+
+  isOfflineWorkflowV2Project(projectId: string): boolean {
+    return this.offlineWorkflowV2Projects.has(projectId);
+  }
+
+  async identifyOfflineWorkflowV2Projects(): Promise<void> {
+    await this.initialize();
+    const entries = await fs.readdir(this.projectsDir(), { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/^prj_[a-f0-9]{32}$/.test(entry.name)) continue;
+      let state: unknown;
+      try { state = await this.readStateSnapshot(entry.name); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT" &&
+          !(await this.projectStateStore?.domain(entry.name))) continue;
+        throw error;
+      }
+      if (!state) throw new Error(`Project ${entry.name} is missing its checkpoint`);
+      if (isRecord(state) && state.id === entry.name && isRecord(state.orchestration) && state.orchestration.schemaVersion === 2) {
+        this.offlineWorkflowV2Projects.add(entry.name);
+        console.warn(`Project ${entry.name} skipped at startup: Workflow v2 requires offline Workflow v3 migration`);
+      }
+    }
+  }
+
   private readonly eventLogs = new EventLogIndex(isAgentTimelineEvent);
   private readonly workflowReplayLogs = new EventLogIndex(isWorkflowReplayEvent);
   private contextIndexPublisher?: (input: { projectId: string; projectPath: string; inboxPath: string; sources: readonly AgentContextSource[] }) => Promise<AgentContextIndex | undefined>;
@@ -529,6 +555,7 @@ export class ProjectStorage {
     await fs.mkdir(path.join(projectDir, "messages"), { recursive: true });
     await fs.mkdir(path.join(projectDir, "traces"), { recursive: true });
     await fs.mkdir(path.join(projectDir, "runtime"), { recursive: true });
+    if (!state.git?.enabled) await fs.mkdir(path.join(projectDir, "repository"), { recursive: true });
     // All Agents share one durable workspace and project memory.
     await this.projectWorkspace(state.id);
     await this.atomicJson(path.join(projectDir, "state.json"), state);
@@ -697,7 +724,7 @@ ${rolePrompts ? `## Role prompts\n\n${rolePrompts}\n` : ""}
     const entries = await fs.readdir(this.projectsDir(), { withFileTypes: true });
     const states = await Promise.all(
       entries
-        .filter((entry) => entry.isDirectory() && entry.name.startsWith("prj_"))
+        .filter((entry) => entry.isDirectory() && entry.name.startsWith("prj_") && !this.isOfflineWorkflowV2Project(entry.name))
         .map(async (entry) => {
           await this.waitForInvocationCommit(entry.name);
           return this.tryLoadState(entry.name);
@@ -1363,7 +1390,7 @@ ${rolePrompts ? `## Role prompts\n\n${rolePrompts}\n` : ""}
     for (const project of projects) {
       if (
         !project.isDirectory() ||
-        !/^prj_[a-f0-9]{32}$/.test(project.name)
+        !/^prj_[a-f0-9]{32}$/.test(project.name) || this.isOfflineWorkflowV2Project(project.name)
       ) {
         continue;
       }
@@ -1575,11 +1602,15 @@ ${rolePrompts ? `## Role prompts\n\n${rolePrompts}\n` : ""}
     state: ProjectState,
     agent: AgentName,
     invocationId: string,
-    markdown: string
+    markdown: string,
+    taskId?: string
   ): Promise<string> {
     this.assertInvocationId(invocationId);
-    const completion = Object.values(state.taskCompletions ?? {}).find((item) =>
-      item.agent === agent && item.invocationId === invocationId);
+    const completion = taskId
+      ? state.taskCompletions?.[taskId]
+      : Object.values(state.taskCompletions ?? {}).find((item) =>
+        item.agent === agent && item.invocationId === invocationId);
+    if (completion && completion.agent !== agent) throw new Error("Handoff task completion belongs to another Agent");
     if (completion?.handoffPath) return completion.handoffPath;
     const fileName = `${String(state.turn).padStart(4, "0")}_${agent}_${invocationId}_handoff.md`;
     const filePath = path.join(this.projectDir(state.id), "messages", fileName);

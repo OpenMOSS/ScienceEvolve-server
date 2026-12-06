@@ -7,6 +7,7 @@ import path from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { EventHub } from "../src/event-hub.js";
 import { EventLogIndex } from "../src/event-log-index.js";
+import { compileFilesystemAuthority } from "../src/harness-runtime/filesystem-authority.js";
 import { ProjectFileBrowser } from "../src/project-file-browser.js";
 import { assertDshSessionArtifact, dshSessionArtifactPath } from "../src/harness-runtime/adapters/dsh-adapter.js";
 import {
@@ -83,6 +84,24 @@ afterEach(async () => {
 });
 
 describe("ProjectStorage project workspace", () => {
+  it("creates the protected repository root for a project without Git", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-no-git-roots-")); temporaryRoots.push(root);
+    const storage = new ProjectStorage(root, new EventHub());
+    const state = minimalState("prj_11111111111111111111111111111111");
+    state.git = { enabled: false, status: "disabled" };
+    await storage.createProject(state);
+    const project = storage.projectDir(state.id);
+    const repository = path.join(project, "repository");
+    expect((await fs.lstat(repository)).isDirectory()).toBe(true);
+    expect(await fs.readdir(repository)).toEqual([]);
+    const protectedRoots = ["state.json", "events.jsonl", "messages", "runtime", "repository"].map(name => path.join(project, name));
+    const authority = await compileFilesystemAuthority({ permission: "workspace", role: "leader", gitEnabled: false,
+      serviceUserRoot: root, protectedRoots });
+    expect(authority.protectedRoots).toContain(await fs.realpath(repository));
+    expect(authority.writeRoots).toEqual([]);
+    expect(authority.gitCapability).toBe("none");
+  });
+
   it("shares concurrent artifact catalog scans without caching stale completed reads", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-artifact-read-")); temporaryRoots.push(root);
     const storage = new ProjectStorage(root, new EventHub());
@@ -929,6 +948,46 @@ describe("ProjectStorage project workspace", () => {
 
     expect(await storage.tryLoadState(legacyId)).toBeUndefined();
     expect((await storage.listStates()).map((state) => state.id)).toEqual([current.id]);
+  });
+
+  it("skips explicit Workflow v2 before recovery and lists v3 without modifying the old project", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "workflow-v2-startup-"));
+    temporaryRoots.push(root);
+    const storage = new ProjectStorage(root, new EventHub());
+    const current = minimalState("prj_" + "a".repeat(32));
+    current.git = { enabled: false, status: "disabled" };
+    await storage.createProject(current);
+    const legacy = { ...current, id: "prj_" + "b".repeat(32), orchestration: { ...current.orchestration, schemaVersion: 2 } };
+    const file = path.join(storage.projectDir(legacy.id), "state.json");
+    const transaction = path.join(storage.projectDir(legacy.id), ".transactions", "inv_" + "1".repeat(32));
+    await fs.mkdir(transaction, { recursive: true });
+    const bytes = JSON.stringify(legacy);
+    await fs.writeFile(file, bytes);
+    const warn = vi.spyOn(console, "warn");
+    try {
+      await expect(storage.listStates()).rejects.toThrow(legacy.id);
+      await storage.identifyOfflineWorkflowV2Projects();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(legacy.id));
+      await storage.recoverIncompleteCommits();
+      expect((await storage.listStates()).map(state => state.id)).toEqual([current.id]);
+      await expect(storage.loadState(legacy.id)).rejects.toThrow("requires offline Workflow v3 migration");
+      expect(await fs.readFile(file, "utf8")).toBe(bytes);
+      expect((await fs.stat(transaction)).isDirectory()).toBe(true);
+    } finally { warn.mockRestore(); }
+  });
+
+  it("keeps unreadable checkpoints and unknown Workflow versions visible as startup failures", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "workflow-version-startup-"));
+    temporaryRoots.push(root);
+    const storage = new ProjectStorage(root, new EventHub());
+    const state = minimalState("prj_" + "c".repeat(32));
+    await storage.createProject(state);
+    const file = path.join(storage.projectDir(state.id), "state.json");
+    await fs.writeFile(file, "{");
+    await expect(storage.identifyOfflineWorkflowV2Projects()).rejects.toThrow(SyntaxError);
+    await fs.writeFile(file, JSON.stringify({ ...state, orchestration: { ...state.orchestration, schemaVersion: 4 } }));
+    await storage.identifyOfflineWorkflowV2Projects();
+    await expect(storage.listStates()).rejects.toThrow(state.id);
   });
 
   it("hides project states using the removed Main natural-language fields", async () => {

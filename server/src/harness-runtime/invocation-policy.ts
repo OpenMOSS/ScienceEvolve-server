@@ -1,4 +1,5 @@
 import { runtimeSystemPrompt, withGlobalSystemPrompt } from "../global-system-prompt.js";
+import { HANDOFF_CHARACTER_LIMIT } from "../content-limits.js";
 import { selectedSkillInstructions } from "./selected-skills.js";
 import { nativeInputReferences } from "./filesystem-authority.js";
 import { normalizeNativeToolGuidance } from "../prompt.js";
@@ -90,6 +91,7 @@ function workflowPrompt(request: AgentRunRequest, inputs: InvocationInputs, poli
     (request.project.agents[request.agent].harness ?? "codex") === "codex"
       ? selectedSkillInstructions([...policy.skillPaths, ...policy.autoSkillPaths]) : undefined,
     mandate ? `用户 Prompt：\n${mandate}` : undefined,
+    `最终交接正文最多 ${HANDOFF_CHARACTER_LIMIT} 个字符。简要说明结论、证据路径和待办，详细结果保存在工作区。`,
     `项目入口：${inputs.projectPath}\n\n本轮直接消息：\n${task}`,
     recovery ? `来源：ScienceEvolve\n内容：${recovery}` : undefined,
     mechanismTurn ? `来源：ScienceEvolve\n内容：${invocationRoleContext(request)}` : undefined,

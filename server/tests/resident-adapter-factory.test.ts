@@ -73,9 +73,10 @@ describe.runIf(process.platform === "linux")("openBuiltinResidentAdapter", () =>
   it.each(["pi", "dsh", "codex"] as const)("requests a blank %s handoff once on the original resident and retains its route", async harnessId => {
     const adapter = harnessId === "pi" ? new PiAdapter() : harnessId === "dsh" ? new DshAdapter() : new CodexAdapter();
     const fixture = await createFixture(harnessId, adapter);
-    // One recovered handoff, then two blank turns, then an ordinary handoff.
+    // Exercise both reminder paths on one long-lived native session.
     const text = `'${harnessId}-'+n`;
-    const source = fakeSource(harnessId, true).replace(`text:${text}`, `text:([1,3,4].includes(n) ? '  ' : ${text})`);
+    const source = fakeSource(harnessId, true).replace(`text:${text}`,
+      `text:([1,3,4,11].includes(n) ? '  ' : n===6 ? '文'.repeat(10000) : [5,7,8,10].includes(n) ? '文'.repeat(10001) : ${text})`);
     await fs.writeFile(fixture.launch.executable, source);
     const configured = configuredAdapter(harnessId, fixture.launch.executable);
     const facade = new HarnessRuntimeFacade({ adapters: harnessId === "codex" ? [configured] : [new CodexAdapter(), configured] });
@@ -96,22 +97,30 @@ describe.runIf(process.platform === "linux")("openBuiltinResidentAdapter", () =>
       }, revalidate: async () => undefined }),
       turnRequestFactory: async ({ baseRequest, turn }) => ({ request: { ...baseRequest, invocationId: turn.invocationId },
         onTrace: async (_kind, message) => {
-          if (message === "Resident turn authority activated" && turn.inputId === "original")
+          if (message === "Resident turn authority activated" && ["original", "oversized"].includes(turn.inputId))
             await service.stage(turn.inputId, "original-route", { tool: "route_to_agent", target: "next-node" });
         } }) });
     try {
       const result = await handle.submit({ inputId: "original", invocationId: "original-task", prompt: "Carry out the original assignment" });
       expect(result.handoff).toBe(`${harnessId}-2`);
       expect(result.controlActions?.map(action => action.callId)).toEqual(["original-route"]);
-      expect(submits.mock.calls[1][1].prompt).toContain("上一轮交接正文为空");
-      expect(submits.mock.calls[1][1].prompt).not.toContain("Carry out the original assignment");
+      expect(submits.mock.calls[1][1].prompt).toBe("上一轮交接正文为空。请根据本轮已有结果补充一句交接说明，无需重复已执行的操作。");
       const blank = await handle.submit({ inputId: "blank", invocationId: "blank-task", prompt: "Second assignment" });
       expect(blank.handoff).toBeUndefined();
-      const next = await handle.submit({ inputId: "next", invocationId: "next-task", prompt: "Third assignment" });
-      expect(next.handoff).toBe(`${harnessId}-5`);
+      const rewritten = await handle.submit({ inputId: "oversized", invocationId: "next-task", prompt: "Third assignment" });
+      expect(rewritten.handoff).toBe("文".repeat(10_000));
+      expect(rewritten.controlActions?.map(action => action.callId)).toEqual(["original-route"]);
+      expect(submits.mock.calls[5][1].prompt).toContain("10001");
+      expect(submits.mock.calls[5][1].prompt).not.toContain("项目入口：");
       expect(submits.mock.calls.map(([, turn]) => [turn.invocationId, turn.inputId])).toEqual([
         ["original-task", "original"], ["original-task", "original:handoff-reminder"],
-        ["blank-task", "blank"], ["blank-task", "blank:handoff-reminder"], ["next-task", "next"]]);
+        ["blank-task", "blank"], ["blank-task", "blank:handoff-reminder"], ["next-task", "oversized"], ["next-task", "oversized:handoff-reminder"]]);
+      await expect(handle.submit({ inputId: "again", invocationId: "still-long", prompt: "Rewrite" }))
+        .rejects.toMatchObject({ details: { characters: 10_001, limit: 10_000 } });
+      await expect(handle.submit({ inputId: "ordinary", invocationId: "next", prompt: "Continue" }))
+        .resolves.toMatchObject({ handoff: `${harnessId}-9` });
+      await expect(handle.submit({ inputId: "empty-rewrite", invocationId: "empty", prompt: "Continue" }))
+        .rejects.toThrow("rewrite of the oversized handoff was empty");
       expect((await handle.probe()).pid).toBe(handle.initialLease.pid);
     } finally { await handle.close(); }
   }, 15_000);
@@ -273,8 +282,9 @@ describe.runIf(process.platform === "linux")("openBuiltinResidentAdapter", () =>
     prepared.request.project.orchestration = { ...cloneAgentOrchestrationTemplate(), allowUserIntervention: false };
     const observed: string[] = [];
     prepared.request.onNativeUserInput = async event => { observed.push(JSON.stringify(event)); };
+    let routeSequence = 0;
     const adapter = new HarnessRuntimeResidentAdapter({ runtime: facade,
-      routeFactory: () => openTestInvocationRoute(configured.descriptor.nativeProtocol, `required-instructions-${harnessId}`) });
+      routeFactory: () => openTestInvocationRoute(configured.descriptor.nativeProtocol, `required-instructions-${harnessId}-${++routeSequence}`) });
     const handle = await adapter.open({ ...prepared, turnRequestFactory: async ({ baseRequest }) => ({ request: baseRequest, onTrace: async () => undefined }) });
     try {
       await handle.submit({ inputId: "required-instructions", invocationId: prepared.request.invocationId,
@@ -283,6 +293,14 @@ describe.runIf(process.platform === "linux")("openBuiltinResidentAdapter", () =>
       expect(received).toContain("CURRENT_REQUIRED_ACTION: call finish_task and the assigned routing tool.");
       expect(received).not.toContain("user intervention is disabled for every Main, Leader and Worker");
       expect(received).toContain("项目入口：");
+      observed.length = 0;
+      const reminder = "Please call finish_task with the work completed so far.";
+      await handle.submit({ inputId: "missing-receipt", invocationId: prepared.request.invocationId,
+        supervision: true, prompt: reminder });
+      const messages = observed.map(event => JSON.parse(event).message);
+      expect(messages).toContain(reminder);
+      expect(messages.join("\n")).not.toContain("CURRENT_REQUIRED_ACTION");
+      expect(messages.join("\n")).not.toContain("项目入口：");
     } finally { await handle.close(); }
   }, 30_000);
   it.each(["codex", "pi", "dsh"])("automatically continues the same %s task after a terminal gateway failure", async harnessId => {

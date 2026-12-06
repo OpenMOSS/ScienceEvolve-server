@@ -53,7 +53,6 @@ import {
   getCatalog,
   getGitHubAccounts,
   getProjects,
-  getProjectSummary,
   getProjectFolders,
   createProjectFolder,
   renameProjectFolder,
@@ -131,6 +130,7 @@ import {
 } from "../types";
 import { workflowOuterNodes } from "../components/workflow-canvas/core/workflow-nodes";
 import { cacheProjectOverview, readCachedProjectOverview } from "../project-overview-cache";
+import { mergeProjectSnapshot } from "../project-runtime";
 import { readCachedResource } from "../resource-cache";
 import { DEFAULT_RESEARCH_WORKFLOW, defaultResearchAgents } from "../default-research-preset";
 import {
@@ -1296,8 +1296,10 @@ export function ProjectListPage({
   const [savedTasksLoading, setSavedTasksLoading] = useState(!cachedSavedTasks);
   const [savedTasksWarning, setSavedTasksWarning] = useState("");
   const listController = useRef<AbortController>();
-  const pendingCards = useRef(new Set<string>());
+  const discoveryController = useRef<AbortController>();
+  const rowsConfirmedDuringList = useRef(new Set<string>());
   const pendingProjectRefresh = useRef(false);
+  const fullRefreshFailed = useRef(false);
   const queueLoadInFlight = useRef(false);
   const projectRequestRef = useRef(0);
   const folderRequestRef = useRef(0);
@@ -1341,13 +1343,16 @@ export function ProjectListPage({
     if (complete) {
       hasProjectSnapshotRef.current = true;
       setCountedProjects(next);
+    } else {
+      const byId = new Map(next.map(row => [row.id, row]));
+      setCountedProjects(previous => previous?.map(row => byId.get(row.id) ?? row));
     }
     setProjects(next);
     setLoading(false);
     setError("");
   }, []);
 
-  const load = useCallback(async (initial = false, refreshTokens = false): Promise<void> => {
+  const load = useCallback(async (initial = false, refreshTokens = false, poll = false): Promise<void> => {
     if (!pageActiveRef.current) return;
     const requests: Promise<void>[] = [];
     if (!folderLoadInFlight.current && !folderMutationPending.current) {
@@ -1365,9 +1370,10 @@ export function ProjectListPage({
     }
     // Cached cards stay visible during refresh. Project and queue requests
     // have separate locks so a slow queue cannot hold up the list or its polls.
-    if (!listController.current) {
+    if ((!poll || fullRefreshFailed.current) && !listController.current) {
       const request = ++projectRequestRef.current;
       const controller = new AbortController();
+      rowsConfirmedDuringList.current.clear();
       listController.current = controller;
       if (initial && !hasProjectSnapshotRef.current && !projectsRef.current.length) setLoading(true);
       setRefreshing(true);
@@ -1376,11 +1382,17 @@ export function ProjectListPage({
         if (controller.signal.aborted || !pageActiveRef.current || request !== projectRequestRef.current) return;
         const current = new Map(projectsRef.current.map(project => [project.id, project]));
         const rows = incoming.map(project => {
-          const usage = current.get(project.id)?.tokenUsage;
+          const existing = current.get(project.id);
+          if (existing && rowsConfirmedDuringList.current.has(project.id)) project = mergeProjectSnapshot(project, existing);
+          const usage = existing?.tokenUsage;
           return updateTokens || !usage ? project : { ...project, tokenUsage: usage };
         });
         if (complete) {
+          fullRefreshFailed.current = false;
           if (updateTokens) lastTokenRefreshAt.current = Date.now();
+          // A narrower read started after this list may already have discovered a new project.
+          for (const row of rows) current.delete(row.id);
+          for (const [id, row] of current) if (rowsConfirmedDuringList.current.has(id)) rows.push(row);
           publishListSnapshot(rows);
           setRefreshWarning("");
         } else {
@@ -1392,6 +1404,7 @@ export function ProjectListPage({
         getProjects(true, { signal: controller.signal, onProjects: rows => applyRows(rows, false) })
         .then(incoming => applyRows(incoming, true)).catch((reason: unknown) => {
           if (!pageActiveRef.current || request !== projectRequestRef.current) return;
+          fullRefreshFailed.current = true;
           const message = reason instanceof Error ? reason.message : "无法连接项目服务";
           if (hasProjectSnapshotRef.current || projectsRef.current.length) setRefreshWarning(message);
           else setError(message);
@@ -1407,23 +1420,36 @@ export function ProjectListPage({
           }
         })
       );
-    } else {
+    } else if (!poll) {
       pendingProjectRefresh.current = true;
+    } else if (!discoveryController.current) {
       const request = projectRequestRef.current;
-      const { signal } = listController.current;
-      // An outstanding list read may be waiting on another project's writer.
-      for (const row of projectsRef.current) {
-        if (row.archivedAt || pendingCards.current.has(row.id) ||
-          !["queued", "running", "retrying", "pausing", "interrupting", "cancelling"].includes(row.status)) continue;
-        pendingCards.current.add(row.id);
-        requests.push(getProjectSummary(row.id, signal).then(snapshot => {
-          if (!signal.aborted && pageActiveRef.current && projectRequestRef.current === request)
-            publishListSnapshot(projectsRef.current.map(current => current.id === row.id ? snapshot : current), false);
-        }).catch((reason: unknown) => {
-          if (!signal.aborted && pageActiveRef.current && projectRequestRef.current === request)
-            setRefreshWarning(reason instanceof Error ? reason.message : "项目卡片刷新失败");
-        }).finally(() => { pendingCards.current.delete(row.id); }));
-      }
+      const controller = new AbortController();
+      discoveryController.current = controller;
+      const applyCurrent = (rows: Project[], complete = false) => {
+        if (controller.signal.aborted || !pageActiveRef.current) return;
+        const current = new Map(projectsRef.current.map(row => [row.id, row]));
+        const latest = projectRequestRef.current === request;
+        for (let row of rows) {
+          const existing = current.get(row.id);
+          if (!latest && !existing) continue;
+          if (latest && listController.current) rowsConfirmedDuringList.current.add(row.id);
+          if (existing && !latest) row = mergeProjectSnapshot(row, existing);
+          current.set(row.id, existing?.tokenUsage ? { ...row, tokenUsage: existing.tokenUsage } : row);
+        }
+        const ids = new Set(rows.map(row => row.id));
+        const missing = complete && latest && [...current.values()].some(row => !row.archivedAt && !ids.has(row.id));
+        const stable = complete && latest && !listController.current && hasProjectSnapshotRef.current && !missing;
+        publishListSnapshot([...current.values()], stable);
+        if (complete && latest && !fullRefreshFailed.current) setRefreshWarning("");
+        if (missing && !listController.current) void load();
+      };
+      requests.push(getProjects(false, { signal: controller.signal, onProjects: applyCurrent })
+        .then(rows => applyCurrent(rows, true)).catch((reason: unknown) => {
+          if (!controller.signal.aborted) setRefreshWarning(reason instanceof Error ? reason.message : "当前项目列表加载失败");
+        }).finally(() => {
+          if (discoveryController.current === controller) discoveryController.current = undefined;
+        }));
     }
     if (!queueLoadInFlight.current) {
       queueLoadInFlight.current = true;
@@ -1446,20 +1472,26 @@ export function ProjectListPage({
     await Promise.allSettled(requests);
   }, [publishListSnapshot]);
 
+  const cancelProjectReads = useCallback(() => {
+    ++projectRequestRef.current;
+    listController.current?.abort();
+    listController.current = undefined;
+    discoveryController.current?.abort();
+    discoveryController.current = undefined;
+    pendingProjectRefresh.current = false;
+  }, []);
+
   const publishProjectMutation = useCallback((update?: (current: Project[]) => Project[]) => {
     if (!pageActiveRef.current) return;
     // A GET started before a confirmed mutation must never restore deleted
     // cards or overwrite the cache with the previous archive/status snapshot.
-    ++projectRequestRef.current;
-    listController.current?.abort();
-    listController.current = undefined;
-    pendingProjectRefresh.current = false;
+    cancelProjectReads();
     if (update) {
       const next = update(projectsRef.current);
       publishListSnapshot(next, hasProjectSnapshotRef.current && !readCachedProjectList()?.partial);
     }
     setRefreshing(queueLoadInFlight.current);
-  }, [publishListSnapshot]);
+  }, [cancelProjectReads, publishListSnapshot]);
 
   useEffect(() => {
     pageActiveRef.current = true;
@@ -1470,7 +1502,9 @@ export function ProjectListPage({
         Date.now() - lastTokenRefreshAt.current >= 10 * 60_000;
       void load(false, tokenUsageIsStale);
     };
-    const statusTimer = window.setInterval(refresh, 2_000);
+    const statusTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(false, false, true);
+    }, 2_000);
     const tokenTimer = window.setInterval(() => {
       if (document.visibilityState === "visible") void load(false, true);
     }, 10 * 60_000);
@@ -1479,17 +1513,14 @@ export function ProjectListPage({
     window.addEventListener("openfars:projects-started", refresh);
     return () => {
       pageActiveRef.current = false;
-      ++projectRequestRef.current;
-      listController.current?.abort();
-      listController.current = undefined;
-      pendingProjectRefresh.current = false;
+      cancelProjectReads();
       window.clearInterval(statusTimer);
       window.clearInterval(tokenTimer);
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("focus", refresh);
       window.removeEventListener("openfars:projects-started", refresh);
     };
-  }, [load]);
+  }, [cancelProjectReads, load]);
 
   useEffect(() => {
     let active = true;
@@ -2628,6 +2659,7 @@ export function ProjectListPage({
               variant={showArchived ? "primary" : "secondary"}
               icon={showArchived ? <ArchiveRestore size={17} /> : <Archive size={17} />}
               onClick={() => {
+                if (!showArchived && !listController.current) void load();
                 setShowArchived((value) => !value);
                 setArchiveNotice("");
                 leaveBatchMode();

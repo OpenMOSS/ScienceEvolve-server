@@ -288,7 +288,12 @@ describe("HTTP API", () => {
   it("streams a committed card while another project is blocked and completes with the same facts as JSON", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-card-stream-")); temporaryRoots.push(root);
     const eventHub = new EventHub(), storage = new ProjectStorage(root, eventHub), skills = testSkillCatalog();
-    const orchestrator = new Orchestrator(storage, skills, new HoldingRunner(), { retryBaseMs: 1, retryMaxMs: 10 });
+    const orchestrator = new Orchestrator(storage, skills, new HoldingRunner(), {}, undefined, {
+      initialize: vi.fn(), recoverProject: vi.fn(), createProject: vi.fn(),
+      cancelProject: async state => { state.status = "cancelled"; await storage.saveState(state); },
+      assertWorkflowRevisionEditable: vi.fn(), saveWorkflowRevision: vi.fn(), retryInitialization: vi.fn(),
+      pauseProject: vi.fn(), resumeProject: vi.fn(), shutdown: vi.fn()
+    });
     await orchestrator.initialize();
     const app = createApp({ orchestrator, storage, eventHub, skills, config: { modelSuggestions: [], maxEventHistory: 2 } });
     const server = app.listen(0, "127.0.0.1");
@@ -306,6 +311,7 @@ describe("HTTP API", () => {
         ids.push(id);
       }
       const release = storage.reserveProjectMutation(ids[0]);
+      const snapshots = vi.spyOn(storage, "withStableProjectSnapshot");
       try {
         const stream = await fetch(url, { headers });
         expect(stream.headers.get("Content-Type")).toContain("application/x-ndjson");
@@ -322,12 +328,13 @@ describe("HTTP API", () => {
         expect(storage.hasActiveProjectMutation(ids[0])).toBe(true);
         release();
         while (true) { const chunk = await reader.read(); if (chunk.done) break; buffer += chunk.value; }
+        expect(snapshots.mock.calls.map(([id]) => id).slice(0, 2)).toEqual([ids[1], ids[0]]);
         const events = buffer.trim().split("\n").map(line => JSON.parse(line));
         const json = await (await fetch(url)).json();
         expect(events.map(event => event.type)).toEqual(["project", "project", "complete"]);
         expect(json.projects).toHaveLength(2);
         expect(events.slice(0, 2).map(row => row.project)).toEqual(expect.arrayContaining(json.projects));
-      } finally { release(); }
+      } finally { snapshots.mockRestore(); release(); }
 
       const blocked = storage.reserveProjectMutation(ids[0]);
       const controller = new AbortController();

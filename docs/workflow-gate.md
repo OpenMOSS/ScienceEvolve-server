@@ -26,8 +26,8 @@ Agent 型用 `{"kind":"agent","agentId":"review","instructions":"核对提交的
 
 Agent 使用既有控制 MCP 中的 `workflow_gate`：
 
-- `list` 列出本次路径上的 Gate；`read` / `prepare` 加 `gateId`，读取被冻结的输入、配置及代码型的精确 `command`。
-- 代码型由前序 Agent 在当前原生 Shell 中执行该命令。运行时只接收同一调用、工具 call ID、精确命令的真实开始和完整完成事件；`report` 不能代替代码输出。
+- `list` 列出本次路径上的 Gate。`read` 查看已有记录。`prepare` 加 `gateId` 选定本次检查，返回已绑定的输入、检查代码以及示例命令。
+- 代码型由前序 Agent 在当前工作区用原生 Shell 执行给定的代码，可直接运行示例命令，也可用自己的 Shell 写法或脚本文件传入同一份输入。用 `report` 提交实际输出，例如检查脚本输出 `{"complete":true}` 时，提交 `{"operation":"report","gateId":"quality","result":{"complete":true}}`。Agent 负责确认该输出来自指定检查。系统在当前 Agent 调用中核对这个 Gate 准备后成功结束的 Shell 输出，JSON 按值比较，并保存对应的原生工具调用编号。示例命令已被自动登记的结果可直接读取和选路。
 - Agent 型检查者用 `{"operation":"report","gateId":"quality","result":...}` 提交实际判断。
 - 决策者用 `{"operation":"choose","gateId":"quality","target":"review"}` 选择配置内的一条边。
 

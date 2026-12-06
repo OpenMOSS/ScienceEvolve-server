@@ -79,6 +79,7 @@ import type {
 } from "./resident-native-driver.js";
 import {
   HarnessRuntimeFacade,
+  OversizedHandoffError,
   type ResidentTurnFrameSink
 } from "./runtime.js";
 
@@ -301,13 +302,11 @@ export interface HarnessRuntimeResidentOpenInput {
   turnRequestFactory?: ResidentTurnRequestFactory;
 }
 
+type ResidentSubmission = Pick<ResidentTurn, "inputId" | "invocationId" | "prompt"> & { supervision?: true };
+
 export interface HarnessRuntimeResidentHandle {
   readonly initialLease: ResidentProcessLease;
-  submit(input: {
-    inputId: string;
-    invocationId: string;
-    prompt: string;
-  }): Promise<AgentRunResult>;
+  submit(input: ResidentSubmission): Promise<AgentRunResult>;
   pause(): Promise<void>;
   resume(): Promise<void>;
   probe(): Promise<ResidentProcessLease>;
@@ -535,11 +534,7 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
     this.#recoveryDelayMs = recoveryDelayMs;
   }
 
-  async submit(input: {
-    inputId: string;
-    invocationId: string;
-    prompt: string;
-  }): Promise<AgentRunResult> {
+  async submit(input: ResidentSubmission): Promise<AgentRunResult> {
     if (this.#logicalSubmit) throw adapterError("This Agent already owns an unfinished native task");
     this.#logicalSubmit = true;
     try {
@@ -548,6 +543,7 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
       let round = 0;
       let inputId = input.inputId;
       let actionsBeforeReminder: ControlActionEnvelope[] | undefined;
+      let oversized: OversizedHandoffError | undefined;
       for (;;) {
         this.#assertOpen();
         while ((await this.#runtime.probeResident(this.#nextAuthority())).state === "paused") {
@@ -557,8 +553,22 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
         }
         if (notification && experimentNotice) await this.#broker.beginExperimentResume();
         const current = { ...input, inputId, prompt: notification ?? input.prompt,
-          ...(notification ? { nativeNotice: notification } : {}) };
-        const result = await this.#submitWithRecovery(current);
+          ...(notification && (round > 0 || actionsBeforeReminder) ? { supervision: true as const } : {}) };
+        let result: AgentRunResult;
+        try {
+          result = await this.#submitWithRecovery(current);
+        } catch (error) {
+          if (!(error instanceof OversizedHandoffError) || actionsBeforeReminder) throw error;
+          oversized = error;
+          actionsBeforeReminder = error.actions;
+          notification = error.rewritePrompt;
+          await this.#broker.trace("status", notification, { ...error.details, inputId, invocationId: input.invocationId });
+          experimentNotice = false;
+          inputId = `${input.inputId}:handoff-reminder`;
+          continue;
+        }
+        if (oversized && !result.handoff?.trim()) throw new HarnessRuntimeError("HARNESS_CONTRACT_VIOLATION",
+          "The requested rewrite of the oversized handoff was empty", oversized.details, { source: "adapter" });
         notification = this.#broker.siiEnabled ? await this.#broker.waitForExperiments(result.handoff) : undefined;
         experimentNotice = Boolean(notification);
         if (!notification) {
@@ -582,7 +592,7 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
     } finally { this.#logicalSubmit = false; }
   }
 
-  async #submitWithRecovery(input: { inputId: string; invocationId: string; prompt: string; nativeNotice?: string }): Promise<AgentRunResult> {
+  async #submitWithRecovery(input: ResidentSubmission): Promise<AgentRunResult> {
     let current = input;
     let attempt = 0;
     let lastError: ResidentTurnRetryableError | undefined;
@@ -624,13 +634,15 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
           if (lease.state !== "paused") break;
           await delay(100, undefined, { signal: this.#broker.signal });
         }
-        current = { ...input, inputId: `${input.inputId}:gateway-recovery:${attempt}`,
-          prompt: `${sessionRecoveryNote(error.safeMessage)}\n\nThe preceding model request failed; it did not complete this task. Read the current formal state and actual tool receipts before continuing. Preserve successful state patches, files, commits and merged PRs. Regenerate only the unfinished tool call as one complete JSON object; a changed mutation needs the current version and a new callId.\n\n${input.prompt}` };
+        const recovery = error.code === "PROTOCOL_TOOL_ARGUMENTS_INVALID"
+          ? `Tool arguments were rejected: ${error.safeMessage}. Resubmit the unfinished call with one complete JSON object. Check any unknown result before retrying.`
+          : sessionRecoveryNote(error.safeMessage);
+        current = { ...input, inputId: `${input.inputId}:gateway-recovery:${attempt}`, prompt: `${input.prompt}\n\n${recovery}` };
       }
     }
   }
 
-  #submitPhysical(input: { inputId: string; invocationId: string; prompt: string; nativeNotice?: string }): Promise<AgentRunResult> {
+  #submitPhysical(input: ResidentSubmission): Promise<AgentRunResult> {
     return this.#serialized(async () => {
       this.#assertOpen();
       let turn: ResidentTurn;
@@ -831,12 +843,7 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
     };
   }
 
-  async prepareTurn(input: {
-    inputId: string;
-    invocationId: string;
-    prompt: string;
-    nativeNotice?: string;
-  }): Promise<ResidentTurn> {
+  async prepareTurn(input: ResidentSubmission): Promise<ResidentTurn> {
     assertTurnInput(input);
     if (this.#closed) throw adapterError("Resident turn authority is closed");
     if (this.#options.signal.aborted) throw adapterError("Resident turn authority was cancelled");
@@ -934,7 +941,7 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
         ? await request.onPendingControlResults(input.inputId, structuredClone(this.#nativeSession!)) : "";
       const unboundedPrompt = [
         resultNotification,
-        compileWorkflowPrompt(request, inputs, context.policy, { inlineInbox: input.nativeNotice ?? input.prompt }),
+        input.supervision ? input.prompt : compileWorkflowPrompt(request, inputs, context.policy, { inlineInbox: input.prompt }),
       ].filter(Boolean).join("\n\n");
       const fitted = fitContextInjection(unboundedPrompt, agentContextWindow(request.project.agents[request.agent]),
         [], context.policy.constraintPrompt);

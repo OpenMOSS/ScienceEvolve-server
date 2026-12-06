@@ -586,6 +586,18 @@ export function AgentRoster({
       onEditGroups={usesCollaborationScheduler(project) && project.status === "draft" && !project.configurationLocked ? onEditGroups : undefined}>
       {
         nodes.map((outerNode) => {
+          if (outerNode.gate) {
+            const { id, name, verifier } = outerNode.gate;
+            return <div className={`roster-agent roster-standalone ${runtime?.currentNodeId === id ? "current" : ""}`} key={id}>
+              <div className="roster-standalone-summary">
+                <span className="roster-agent-icon" aria-hidden="true">G</span>
+                <span className="roster-agent-copy">
+                  <strong>{name}</strong>
+                  <small>{verifier.kind === "code" ? `代码 Gate · ${verifier.interpreter}` : `Agent Gate · ${verifier.agentId}`}</small>
+                </span>
+              </div>
+            </div>;
+          }
           if (outerNode.collaboration) {
             const group = outerNode.collaboration;
             const scopedRoster = project.orchestration.schemaVersion === 3
@@ -3132,10 +3144,18 @@ export function WorkspacePage({
   const { events, connection } = eventStream;
   const liveRuntime = eventStream.live.projectId === projectId ? eventStream.live.runtime : undefined;
   const detailBehindCard = sourceProject?.id === projectId && mergeProjectSnapshot(card, sourceProject) !== sourceProject;
+  const [shownDetailId, setShownDetailId] = useState("");
+  useEffect(() => {
+    if (sourceProject?.id !== projectId) setShownDetailId("");
+    else if (!detailBehindCard) setShownDetailId(projectId);
+  }, [projectId, sourceProject, detailBehindCard]);
   const project = useMemo(() => {
-    if (sourceProject?.id !== projectId || detailBehindCard) return undefined;
-    return withProjectAuthorizationWaiting(liveRuntime ? applyLiveRuntimeSnapshot(sourceProject, liveRuntime) : sourceProject);
-  }, [detailBehindCard, projectId, sourceProject, liveRuntime]);
+    if (sourceProject?.id !== projectId || (detailBehindCard && shownDetailId !== projectId)) return undefined;
+    const detail = liveRuntime ? applyLiveRuntimeSnapshot(sourceProject, liveRuntime) : sourceProject;
+    return withProjectAuthorizationWaiting(detailBehindCard && card?.overallProgress
+      ? { ...detail, overallProgress: card.overallProgress }
+      : detail);
+  }, [card, detailBehindCard, shownDetailId, projectId, sourceProject, liveRuntime]);
   const timelineEvents = eventStream.timelineEvents ?? events;
   const livePerformance = eventStream.live.projectId === projectId ? eventStream.live.performance : undefined;
   const performanceEvents = useMemo(() => eventStream.live.projectId === projectId ? timelineEvents : [],
@@ -3172,7 +3192,8 @@ export function WorkspacePage({
       setProject((current) => mergeProjectSnapshot(current, result));
       setProjectError("");
     } catch (reason) {
-      if (request === projectRequestRef.current) setProjectError(reason instanceof Error ? reason.message : "项目加载失败");
+      if (request === projectRequestRef.current) setProjectError(reason instanceof Error && reason.name === "TimeoutError"
+        ? "项目详情请求超时" : reason instanceof Error ? reason.message : "项目加载失败");
     } finally {
       if (request === projectRequestRef.current) setProjectLoading(false);
     }
@@ -3670,7 +3691,7 @@ export function WorkspacePage({
       historyError={sameProjectEvents ? eventStream.timelineHistoryError : ""} onLoadOlder={eventStream.loadOlderTimeline} />
   ) : null;
 
-  if (!project && !projectLoading && (projectError || !card)) {
+  if (!project && !projectLoading && !card) {
     return (
       <main className="workspace-fatal">
         <Brand />
@@ -3710,6 +3731,13 @@ export function WorkspacePage({
             setInteraction(current => current === view ? undefined : view);
           }
         }} />
+      {projectError && (
+        <div className="workspace-stale-warning" role="status">
+          <CloudOff size={15} />
+          项目快照更新失败：{projectError}。实时轨迹仍会继续尝试连接。
+          <Button type="button" variant="secondary" onClick={() => { setProjectError(""); void loadProject(); }}>重试加载</Button>
+        </div>
+      )}
       {project && <>
         <aside className="project-interaction-drawer" aria-label="项目操作面板" ref={interactionDrawer}
           data-view={interaction} hidden={!interaction || (interaction === "explainer" && !canExplain)}
@@ -3936,12 +3964,6 @@ export function WorkspacePage({
           <button onClick={() => setModelUpdateNotice("")} aria-label="关闭模型更新提示">
             <X size={15} />
           </button>
-        </div>
-      )}
-      {projectError && (
-        <div className="workspace-stale-warning">
-          <CloudOff size={15} />
-          项目快照更新失败：{projectError}。实时轨迹仍会继续尝试连接。
         </div>
       )}
       {queueError && (

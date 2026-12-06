@@ -48,6 +48,35 @@ it("dispatches the built-in research preset to resident Main with its configured
   } finally { await orchestrator.shutdown(); }
 });
 
+it("reads a registered v3 workspace checkpoint while the storage mutation barrier is held", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "workflow-v3-read-")); roots.push(root);
+  const storage = new ProjectStorage(root, new EventHub());
+  const preset = (await new AgentConfigPresetStore(root).list())[0];
+  const coordinator = new CollaborationRuntimeCoordinator({ storage, residentLauncher: {
+    async open() { throw new Error("Unexpected fixture Agent launch"); },
+    async decideRoute(input) {
+      return agentFixtureMainDecision(input, { targetNodeId: "finish", decisionRequestId: "read-finish", output: "Done" });
+    }
+  } });
+  const orchestrator = new Orchestrator(storage, new SkillCatalog([]), {
+    run: async () => { throw new Error("Unexpected fixture dispatch"); },
+    harnessCatalog: async () => harnessCatalogRegistry.list().map(item => toPublicHarnessDescriptor(item, { available: true }))
+  }, { retryBaseMs: 1, retryMaxMs: 1 }, undefined, coordinator);
+  try {
+    await orchestrator.initialize();
+    const project = await orchestrator.createProject({ title: "Workspace read", requirement: "Check snapshot access",
+      orchestration: preset.orchestration, git: { enabled: false }, agents: Object.fromEntries(preset.orchestration.agents.map(
+        agent => [agent.name, { model: "fixture", harness: "codex", skills: [], autoSkills: [] }])) });
+    const unlock = storage.reserveProjectMutation(project.id);
+    try {
+      const signal = AbortSignal.timeout(2_000);
+      expect((await orchestrator.getProject(project.id, false, signal))?.id).toBe(project.id);
+      expect((await orchestrator.getProjectSummary(project.id, signal))?.id).toBe(project.id);
+      await expect(orchestrator.getProject(project.id, false, AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+    } finally { unlock(); }
+  } finally { await orchestrator.shutdown(); }
+});
+
 it.each(["unique", "ambiguous", "queued"])("migrates an offline project and draft with %s session ownership", async mode => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "workflow-v3-")); roots.push(root);
   const storage = new ProjectStorage(root, new EventHub());
