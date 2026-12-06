@@ -1,4 +1,5 @@
 import { projectScheduler } from "./internal/shared/project-runtime-status.js";
+import { canQueueMainConversation } from "./internal/shared/main-conversation.js";
 import { usesCollaborationScheduler } from "./types.js";
 import { bindMainConversation, prepareConversationSession } from "./main-conversation-binding.js";
 import { bindMainAssistance } from "./main-assistance-binding.js";
@@ -19,6 +20,7 @@ export { deriveProjectRuntimeProjection } from "./project-runtime-projection.js"
 import { archiveRemovedWorkflowAgentSessions } from "./workflow-session-archive.js";
 import { boundWorkflowHarnesses } from "./workflow-session-compatibility.js";
 import { sameWorkflowConfigurationVersion, type WorkflowAdjustmentRecord, type WorkflowConfigurationVersion } from "./workflow-adjustments.js";
+import { conversationWorkflowReceipt } from "./workflow-adjustment-impact.js";
 import { workflowAdjustmentSubmissionEnvelopeSchema, withdrawWorkflowAdjustmentSchema,
   type SubmitUserWorkflowAdjustmentInput, type WorkflowAdjustmentContext, type WorkflowAdjustmentPageInput, type WorkflowAdjustmentPageResult, type WorkflowAdjustmentDetail, type WorkflowAdjustmentQueryResult, type WorkflowAdjustmentPublication,
   type WorkflowAdjustmentSubmissionResult, type WorkflowAdjustmentWithdrawalResult } from "./workflow-adjustments.js";
@@ -1290,20 +1292,19 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
   }
 
   private conversationRunning(state: ProjectState): boolean {
-    const active = !hasUserWorkflowPause(state) &&
-      !["completed", "cancelled", "cancelling", "stopped", "failed"].includes(state.status);
-    return active && !state.archivedAt && !state.pauseRequest && !this.#turns.isPaused(state.id) &&
+    return canQueueMainConversation(state) && !hasUserWorkflowPause(state) && !this.#turns.isPaused(state.id) &&
       !this.#shuttingDown && !this.#cancellingProjects.has(state.id);
   }
 
   async addMainConversation(state: ProjectState, message: string, requestId?: string): Promise<void> {
     this.assertWritable();
-    const record = await this.database().enqueueMainConversation(state.id, message, requestId, this.conversationRunning(state));
+    const accepting = canQueueMainConversation(state) && !this.#shuttingDown && !this.#cancellingProjects.has(state.id);
+    const record = await this.database().enqueueMainConversation(state.id, message, requestId, accepting);
     if (record.status === "queued") this.wakeMainAssistance(state, true);
   }
 
   async mainConversationRecords(projectId: string) {
-    return (await this.database().mainConversation(projectId)).map(conversationView);
+    return this.database().mainConversationHistory(projectId);
   }
 
   private bindConversationInbox(state: ProjectState, request: AgentRunRequest): void {
@@ -1313,13 +1314,13 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
 
   async finishMainConversationTurn(state: ProjectState, invocationId: string): Promise<void> {
     if (!this.#conversationTurns.delete(invocationId)) return;
-    await this.database().closeMainConversations(state.id, "Main turn ended before a reply was saved", { invocationId, offeredOnly: true });
+    await this.database().closeMainConversations(state.id, "Main turn ended before a reply was saved", { invocationId, processingOnly: true });
     this.wakeMainAssistance(state, true);
   }
 
   async pauseMainAssistance(state: ProjectState): Promise<void> {
     this.#turns.pause(state.id);
-    await this.database().closeMainConversations(state.id, "Project paused before Main replied");
+    await this.database().closeMainConversations(state.id, "Project paused before Main replied", { processingOnly: true });
     await this.#assistanceRuns.get(state.id);
   }
   async resumeMainAssistance(state: ProjectState): Promise<void> {
@@ -1446,7 +1447,9 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
         state.agentSessions = { ...state.agentSessions, [retainedKey]: session };
         state.agentSessionIds = { ...state.agentSessionIds, [retainedKey]: legacyId }; await this.saveState(state);
       };
-      this.attachUsageCallbacks(state, request);
+      // A user conversation belongs to the project. Its management scope is not a Workflow node run.
+      const usageContext = !isUserConversation(record) && record.origin.executionContext ? context : undefined;
+      this.attachUsageCallbacks(state, request, usageContext);
       if (isUserConversation(record)) {
         bindMainConversation(request, database, () => this.conversationRunning(state) && !signal.aborted, record.id);
         this.bindProjectStateTools(state, request);
@@ -1527,7 +1530,7 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
     }
     await this.applyWaitingWorkflowAdjustments(state);
     const { record } = await this.getWorkflowAdjustmentSubmissionResult(state, requestId, Boolean(existing));
-    return { requestId, status: record.status, currentVersion: record.currentVersion, ...(record.waitingReason ? { reason: record.waitingReason } : {}) };
+    return { ...conversationWorkflowReceipt(record), currentVersion: record.currentVersion };
   }
 
   workflowGateJournal(projectId: string): GateJournal {
@@ -1542,7 +1545,7 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
   async recoverProject(state: ProjectState): Promise<boolean> {
     if (state.orchestration.schemaVersion !== 3 || !state.orchestration.scopedWorkflow) throw new Error(`Project ${state.id} requires offline Workflow v3 migration`);
     await this.database().closeMainConversations(state.id, "Main delivery outcome is unknown after restart",
-      this.conversationRunning(state) ? { offeredOnly: true } : undefined);
+      canQueueMainConversation(state) ? { processingOnly: true } : undefined);
     await this.recoverMainAssistance(state);
     this.#storage.trackCheckpoint(state);
     const savedProjectPause = hasUserWorkflowPause(state);
@@ -1942,7 +1945,7 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
 
   /** A configuration queue never wakes Main. These calls run at an existing
    * dispatch/completion boundary, or apply an already idle user submission. */
-  async applyWaitingWorkflowAdjustments(state: ProjectState): Promise<void> {
+  async applyWaitingWorkflowAdjustments(state: ProjectState, completedStandaloneExecutionId?: string): Promise<void> {
     const prior = this.#workflowAdjustmentQueues.get(state.id) ?? Promise.resolve();
     const queued = prior.catch(() => undefined).then(async () => {
       if (!(await this.canApplyWorkflowAdjustment(state))) return;
@@ -1950,7 +1953,7 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
       if (!records.length) return;
       records.sort((a, b) => Number(a.source.kind !== "user") - Number(b.source.kind !== "user"));
       for (const record of records) {
-        const prepared = await this.database().prepareUserWorkflowAdjustmentPublication(state.id, record.requestId);
+        const prepared = await this.database().prepareUserWorkflowAdjustmentPublication(state.id, record.requestId, completedStandaloneExecutionId);
         if (prepared.ready) {
           const proposal = structuredClone(prepared.record.proposal);
           proposal.agents = restoreAgentConfiguration(proposal, state.agents);
@@ -1966,7 +1969,7 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
             continue;
           }
           if (!(await this.canApplyWorkflowAdjustment(state))) return;
-          await this.database().publishUserWorkflowAdjustment(state.id, record.requestId, prepared.validationToken, state);
+          await this.database().publishUserWorkflowAdjustment(state.id, record.requestId, prepared.validationToken, state, completedStandaloneExecutionId);
         }
       }
       await this.publishProjection(state, await this.database().projectState(state.id));
@@ -2079,7 +2082,7 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
     state.pauseRequest ??= { requestedAt: nowIso() };
     state.status = "pausing";
     state.phase = "collaboration:user-pausing";
-    await this.database().closeMainConversations(state.id, "Project paused before Main replied");
+    await this.database().closeMainConversations(state.id, "Project paused before Main replied", { processingOnly: true });
     // This must be durable before awaiting a possibly long native turn. Do
     // not turn a lost HTTP response into lost user intent, or ask the system
     // to finish the Agent's business/Git work on its behalf.
@@ -8009,6 +8012,7 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
     );
     this.assertWritable();
     this.#storage.hub.publishRuntime(state.id, runtime);
+    if (input.kind === "turn" && authority.agentId !== "main") this.wakeMainAssistance(state, true);
   }
 
   private async closeRuntimeActivity(
@@ -10452,10 +10456,11 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
     }
     if (request.agent === "main" && !request.worktreeClosing && !request.terminalPushObservation && !request.terminalPushCoordination)
       this.bindConversationInbox(state, request);
-    this.attachUsageCallbacks(state, request, execution);
+    this.attachUsageCallbacks(state, request, request.executionContext, execution);
   }
 
-  private attachUsageCallbacks(state: ProjectState, request: AgentRunRequest, execution?: MemberExecution): void {
+  private attachUsageCallbacks(state: ProjectState, request: AgentRunRequest,
+    context: AgentRunRequest["executionContext"], execution?: MemberExecution): void {
     const priorUsage = request.onTokenUsage;
     const priorUsageFailure = request.onTokenUsagePersistenceFailure;
     request.onTokenUsage = async (usage) => {
@@ -10490,7 +10495,6 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
         await this.saveState(state);
         return;
       }
-      const context = request.executionContext;
       const scopedGroup = context && "groupRunId" in context && context.groupRunId
         ? (await this.database().scopedGroupRun(state.id, context.groupRunId)) : undefined;
       const appended = await this.database().appendUsage({
@@ -10581,7 +10585,6 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
       }
     };
     request.onTokenUsagePersistenceFailure = async (failure) => {
-      const context = request.executionContext;
       const groupRunId = context && "groupRunId" in context
         ? context.groupRunId
         : undefined;
@@ -11030,6 +11033,12 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
     if (!node) throw new Error("Standalone node disappeared during completion");
     const routeEmissionId = `route-${node.id}`;
     const persistedOutbox = projection.routeOutbox.find((item) => item.routeEmissionId === routeEmissionId);
+    // The Worker has delivered and stopped. Check a queued change before fixing
+    // its next edge in the outbox; a committed route remains replayable as-is.
+    if (node.node.kind === "agent" && !persistedOutbox && !suppliedRouteDecision) {
+      await this.applyWaitingWorkflowAdjustments(state, execution.id);
+      signal.throwIfAborted();
+    }
     const edges = workflowRoutesForAgent(state.orchestration, node.node.nodeId);
     const strong = edges.filter((edge) => edge.kind === "strong");
     let target: string;
@@ -13067,7 +13076,8 @@ export class CollaborationRuntimeCoordinator implements CollaborationRuntimeLife
     if (["paused", "completed", "cancelled", "stopped"].includes(state.status)) {
       await this.#invocationDispatcher?.flush?.(state.id);
       if (usesCollaborationScheduler(state) && (hasUserWorkflowPause(state) || ["completed", "cancelled", "stopped"].includes(state.status)))
-        await this.database().closeMainConversations(state.id, "Project left its running state before Main replied");
+        await this.database().closeMainConversations(state.id, "Project left its running state before Main replied",
+          canQueueMainConversation(state) ? { processingOnly: true } : undefined);
     }
     checkpointWorkflowRecovery(state, { delayMs: this.#harnessRecoveryDelayMs });
     if (["completed", "cancelled"].includes(state.status)) finishWorkflowRecovery(state);

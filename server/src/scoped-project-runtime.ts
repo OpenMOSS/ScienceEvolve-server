@@ -65,7 +65,7 @@ export interface ScopedProjectRuntimeDependencies {
   managementInputs(group: ScopedGroupRunRecord, invocationId: string, inbox: string, runtime: string, allowEdit: boolean): Promise<InvocationInputs>;
   /** A pending user Pause or durable cancellation defers new management
    * rounds before they claim/open a resident. */
-  assertManagementActive?(): void;
+  assertManagementActive?(): void | Promise<void>;
   /** Wait out Pause before opening any scoped resident, then keep open and
    * registration inside the native safe-point boundary. */
   withNativeLaunchFence?<T>(action: () => Promise<T>): Promise<T>;
@@ -944,7 +944,7 @@ export class ScopedProjectRuntime {
           if (!(error instanceof ScopedManagementDeferredError) || !(await pendingHandoff())) throw error;
           do {
             this.d.signal.throwIfAborted();
-            this.d.assertManagementActive?.();
+            await this.d.assertManagementActive?.();
             await new Promise(resolve => setTimeout(resolve, 100));
           } while ((await pendingHandoff()) && (await this.d.database.projectState(this.d.state.id)).stateRevision === revision);
         }
@@ -976,12 +976,12 @@ export class ScopedProjectRuntime {
     // requested Pause. Check before doing any new durable work and after each
     // asynchronous preparation boundary below. The scheduler turns this
     // sentinel into ordinary waiting and keeps the job retryable on Resume.
-    d.assertManagementActive?.();
+    await d.assertManagementActive?.();
     await d.applyWaitingWorkflowAdjustments?.();
-    d.assertManagementActive?.();
+    await d.assertManagementActive?.();
     const invocationId = `inv_${randomUUID().replaceAll("-", "")}`;
     const runtime = await d.storage.invocationRuntimePath(d.state.id, invocationId);
-    d.assertManagementActive?.();
+    await d.assertManagementActive?.();
     group = (await d.database.scopedGroupRun(d.state.id, group.id))!;
     const completedGroup = group.status === "completed";
     const agentId = globalMain ? "main" : group.leaderAgentId;
@@ -1118,15 +1118,15 @@ export class ScopedProjectRuntime {
       const assignment = workflowMessagesText(messages);
 
       const inbox = await d.storage.writeInbox(d.state, agentId, invocationId, assignment);
-      d.assertManagementActive?.();
+      await d.assertManagementActive?.();
       const inputs = await d.managementInputs({ ...group, leaderAgentId: agentId }, invocationId, inbox, runtime, allowEdit);
-      d.assertManagementActive?.();
+      await d.assertManagementActive?.();
       const request = await this.request(agentId, invocationId, inputs.workspacePath, runtime, inputs.inboxPath, assignment,
         { role: "leader", nodeRunId: await this.rootNode(group), groupRunId: group.id, coordinatorEpoch: claim.coordinatorEpoch });
       request.contextSources = [...sources.sources, ...(request.contextSources ?? [])];
       request.nativeInputNotices = [...pendingInputs.map(input => input.text),
         ...leaderRequests.map(message => `Explicit Leader request ${message.requestId}:\n${message.payload.message}`)];
-      d.assertManagementActive?.();
+      await d.assertManagementActive?.();
       if (pendingInputs.length || leaderRequests.length) {
         const priorNativeInput = request.onNativeUserInput;
         const mainInvocation = d.state.mainInvocationSeq + 1;
@@ -1171,9 +1171,9 @@ export class ScopedProjectRuntime {
         allowReconfiguration: allowEdit, ...(sourceArrivalRequestId ? { sourceArrivalRequestId } : {}),
         ...(routeContext.sourceOuterNodeRunId ? { sourceOuterNodeRunId: routeContext.sourceOuterNodeRunId } : {}) };
       const openAndRegister = async (): Promise<CollaborationResidentHandle> => {
-        d.assertManagementActive?.();
+        await d.assertManagementActive?.();
         const filesystemAuthorityInput = await d.filesystem();
-        d.assertManagementActive?.();
+        await d.assertManagementActive?.();
         // Once this boundary starts, Pause must wait until open and register
         // both complete so it can pause the exact resident that was opened.
         launchBegan = true;
@@ -1305,7 +1305,7 @@ export class ScopedProjectRuntime {
         signal: d.signal, inspect: async () => [...(await missing()), ...await handle!.supervisionActions?.() ?? []]
           .filter((value): value is string => typeof value === "string"),
         reserve: async absent => {
-          d.assertManagementActive?.();
+          await d.assertManagementActive?.();
           await d.database.assertScopedLeaderAuthority(identity);
           const count = await d.database.scopedManagementRepairCount(d.state.id, repairScopeKey, repairScope);
           if (count >= MAX_TASK_REPAIR_WAKEUPS) return undefined;
@@ -1330,7 +1330,7 @@ export class ScopedProjectRuntime {
         }
       });
       const result = { ...supervised.value, handoff: supervisionHandoff(supervised.value.handoff ?? "", supervised) };
-      d.assertManagementActive?.();
+      await d.assertManagementActive?.();
       try { await handle.close(); stopped = true; }
       catch (error) {
         console.warn(`Management resource cleanup unconfirmed (${invocationId}): ${supervisionError(error)}`);
@@ -1338,13 +1338,13 @@ export class ScopedProjectRuntime {
           payload: { groupRunId: group.id, nativeStopConfirmed: false, reason: supervisionError(error) } });
       }
       retired = true; d.unregister(`scoped:${invocationId}`);
-      d.assertManagementActive?.();
+      await d.assertManagementActive?.();
       if (retainedActions.some(envelope => envelope.action.tool === "apply_workflow")) await this.discoverWorktreeClosings();
-      d.assertManagementActive?.();
+      await d.assertManagementActive?.();
       const workflowAdjustments: WorkflowAdjustmentPublication[] = [];
       for (const envelope of retainedActions) {
         if (envelope.action.tool !== "finish_task") {
-          d.assertManagementActive?.();
+          await d.assertManagementActive?.();
           const acceptance = await d.database.acceptScopedLeaderAction({ ...identity, envelope, ...(sourceArrivalRequestId ? { sourceArrivalRequestId } : {}),
             ...(routeContext.sourceArrivalGroupRunId ? { sourceArrivalGroupRunId: routeContext.sourceArrivalGroupRunId } : {}),
             ...(routeContext.sourceOuterNodeRunId ? { sourceOuterNodeRunId: routeContext.sourceOuterNodeRunId } : {}),
@@ -1360,7 +1360,7 @@ export class ScopedProjectRuntime {
           ...((await stateRequests()).length ? { mainStateRequestIds: (await stateRequests()).map(event => event.requestId) } : {}),
           ...(workflowAdjustments.length ? { workflowAdjustments } : {}) } });
       await d.storage.writeHandoff(d.state, agentId, invocationId, result.handoff ?? "Management turn completed without a textual handoff.");
-      d.assertManagementActive?.();
+      await d.assertManagementActive?.();
       if (globalMain && d.state.userIntervention?.status === "answered" && retainedActions.some((entry) =>
         entry.action.tool !== "finish_task" && entry.action.tool !== "request_user")) {
         await d.database.appendEvent({ projectId: d.state.id, requestId: `scoped-user-consumed:${d.state.userIntervention.id}`, agentId: "main", invocationId,

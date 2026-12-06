@@ -3261,9 +3261,9 @@ describe("Workspace task progress", () => {
     render(<WorkspacePage projectId={waiting.id} onBack={vi.fn()} />);
     const banner = await screen.findByRole("region", { name: "Main 缺少下一步决定" });
     expect(screen.queryByRole("region", { name: "用户介入请求" })).not.toBeInTheDocument();
-    await user.click(within(banner).getByRole("button", { name: "向 Main 补充指令" }));
-    await user.type(screen.getByLabelText("补充要求、调整方向或添加约束"), "继续原任务");
-    await user.click(screen.getByRole("button", { name: "提交给 main" }));
+    await user.click(within(banner).getByRole("button", { name: "与 Main 对话" }));
+    await user.type(screen.getByLabelText("发给 Main 的消息"), "继续原任务");
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(addProjectUserInput).toHaveBeenCalledWith(waiting.id, "继续原任务",
       { mode: "wait", requestId: expect.any(String) }));
   });
@@ -3321,13 +3321,11 @@ describe("Workspace task progress", () => {
       screen.queryByRole("button", { name: "继续" })
     ).not.toBeInTheDocument();
 
-    await user.type(
-      screen.getByLabelText("回复流程"),
-      "已完成登录，请重新检查。"
-    );
-    await user.click(
-      screen.getByRole("button", { name: "回复并继续科研流程" })
-    );
+    await user.click(within(intervention).getByRole("button", { name: "回复 Main" }));
+    const panel = await screen.findByRole("region", { name: "与项目 Main 对话" });
+    expect(within(panel).getByRole("region", { name: "与 Main 的对话记录" })).toHaveTextContent(waiting.userIntervention!.message);
+    await user.type(within(panel).getByLabelText("发给 Main 的消息"), "已完成登录，请重新检查。");
+    await user.keyboard("{Enter}");
 
     await waitFor(() =>
       expect(respondToUserIntervention).toHaveBeenCalledWith(
@@ -3337,17 +3335,22 @@ describe("Workspace task progress", () => {
     );
   });
 
-  it("defaults to Main chat during a running task and displays the reply separately from workflow input", async () => {
+  it("sends directly to Main during a running task and displays its reply", async () => {
     const user = userEvent.setup();
     const running: Project = { ...project, status: "running", currentAgent: "worker" };
     vi.mocked(getProject).mockResolvedValue(running);
     const message = { id: "chat_1", message: "进展如何？", createdAt: "2026-11-20T00:00:00Z" };
     vi.mocked(addProjectUserInput).mockResolvedValue({ ...running, mainConversation: [{ ...message, status: "queued" }] });
     render(<WorkspacePage projectId={running.id} onBack={vi.fn()} />);
-    await user.click(await screen.findByRole("button", { name: /^补充科研需求/ }));
-    expect(await screen.findByRole("radio", { name: /与 Main 对话/ })).toBeChecked();
-    await user.type(screen.getByLabelText("发给 Main 的消息"), "进展如何？");
-    await user.click(screen.getByRole("button", { name: "发送给 Main" }));
+    await user.click(await screen.findByRole("button", { name: /^与 Main 对话/ }));
+    const panel = screen.getByRole("region", { name: "与项目 Main 对话" });
+    expect(within(panel).queryByRole("radio")).not.toBeInTheDocument();
+    const input = within(panel).getByRole("textbox", { name: "发给 Main 的消息" });
+    expect(input).toHaveFocus();
+    await user.type(input, "进展如何？");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true, keyCode: 229 });
+    expect(addProjectUserInput).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(addProjectUserInput).toHaveBeenCalledWith(running.id, "进展如何？", {
       mode: "chat", requestId: expect.stringMatching(/^ui-/) }));
     const history = await screen.findByRole("region", { name: "与 Main 的对话记录" });
@@ -3357,7 +3360,32 @@ describe("Workspace task progress", () => {
       receivedAt: "2026-11-20T00:00:01Z", reply: "Worker 正在收集数据。" }] });
     await waitFor(() => expect(history).toHaveTextContent("Main 已回复"), { timeout: 3500 });
     expect(history).toHaveTextContent("Worker 正在收集数据。");
-    expect(screen.queryByLabelText("待投递用户需求")).not.toBeInTheDocument();
+    expect(within(history).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("updates a replied Main message when its queued control takes effect and keeps the next draft editable", async () => {
+    const submittedAt = "2026-11-20T00:00:00Z";
+    const receipt = { tool: "apply_workflow" as const, requestId: "contrast", status: "pending" as const, targets: ["analysis","contrast"],
+      models: [{ agentId: "contrast", model: "model-B" }], explanation: "分析结束后执行对照", reason: "等待当前分析任务完成", submittedAt };
+    const message = { id: "chat_contrast", message: "加一组对照", status: "replied" as const, createdAt: submittedAt,
+      reply: "这组完成后会使用 model-B。", receipts: [receipt] };
+    const running: Project = { ...project, status: "running", currentAgent: "analysis", mainConversation: [message] };
+    vi.mocked(getProject).mockResolvedValue(running);
+    const user = userEvent.setup();
+    render(<WorkspacePage projectId={running.id} onBack={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: /^与 Main 对话/ }));
+    const history = await screen.findByRole("region", { name: "与 Main 的对话记录" });
+    expect(history).toHaveTextContent("已提交，等待生效");
+    expect(history).toHaveTextContent("contrast 生效后使用模型 model-B");
+    expect(history).toHaveTextContent("等待当前分析任务完成");
+    const input = screen.getByLabelText("发给 Main 的消息");
+    await user.type(input, "下一组进度如何？");
+    vi.mocked(getProject).mockResolvedValue({ ...running, mainConversation: [{ ...message, receipts: [{
+      ...receipt, status: "applied", reason: undefined, effectiveAt: "2026-11-20T00:05:00Z", appliedRevision: 3 }] }] });
+    await waitFor(() => expect(history).toHaveTextContent("已生效 · 版本 3"), { timeout: 4000 });
+    expect(history).toHaveTextContent(message.reply);
+    expect(input).toHaveValue("下一组进度如何？");
+    expect(screen.getByRole("button", { name: "发送给 Main" })).toBeEnabled();
   });
 
   it("keeps an unsent chat draft from reopening a project that completes", async () => {
@@ -3365,113 +3393,66 @@ describe("Workspace task progress", () => {
     vi.mocked(getProject).mockResolvedValue(running);
     const user = userEvent.setup();
     const view = render(<WorkspacePage projectId={running.id} onBack={vi.fn()} />);
-    await user.click(await screen.findByRole("button", { name: /^补充科研需求/ }));
+    await user.click(await screen.findByRole("button", { name: /^与 Main 对话/ }));
     await user.type(await screen.findByLabelText("发给 Main 的消息"), "现在的进展？");
     vi.mocked(getProject).mockResolvedValue({ ...running, status: "completed", currentAgent: undefined });
     eventStreamMock.events = [{ id: "done", seq: 25, type: "project.completed", ts: running.updatedAt,
       agent: "main", message: "Completed", level: "info" } as AgentEvent];
     view.rerender(<WorkspacePage projectId={running.id} onBack={vi.fn()} />);
-    const submit = screen.getByRole("button", { name: "发送给 Main" });
-    await waitFor(() => expect(submit).toBeDisabled(), { timeout: 3500 });
-    expect(screen.getByRole("radio", { name: /与 Main 对话/ })).toBeChecked();
-    await user.click(submit);
+    expect(await screen.findByRole("button", { name: "发送新任务" }, { timeout: 3500 })).toBeEnabled();
+    expect(screen.getByText(/草稿已保留/)).toBeInTheDocument();
+    expect(screen.getByLabelText("发给 Main 的消息")).toHaveValue("现在的进展？");
+    await user.keyboard("{Enter}");
     expect(addProjectUserInput).not.toHaveBeenCalled();
   });
 
-  it("queues proactive project requirements for the next Main invocation", async () => {
-    const updated: Project = {
-      ...project,
-      userInputs: [
-        {
-          id: "inp_test",
-          status: "pending",
-          createdAt: "2026-07-31T12:00:00.000Z",
-          message: "新增不同训练数据规模下的消融实验。",
-          targetMainInvocation: 4
-        }
-      ]
-    };
-    vi.mocked(addProjectUserInput).mockResolvedValue(updated);
+  it("sends chat while the project is retrying and keeps prior instructions in the same transcript", async () => {
+    const pending = { id: "inp_test", status: "pending" as const, createdAt: "2026-07-31T12:00:00.000Z",
+      message: "新增不同训练数据规模下的消融实验。", targetMainInvocation: 4 };
+    vi.mocked(getProject).mockResolvedValue({ ...project, userInputs: [pending] });
+    const delivered = { ...pending, status: "delivered" as const, deliveredAt: "2026-07-31T12:01:00.000Z" };
+    vi.mocked(addProjectUserInput).mockResolvedValue({ ...project, status: "running", currentAgent: "main",
+      userInputs: [delivered],
+      mainConversation: [{ id: "chat_selection", createdAt: "2026-07-31T12:02:00.000Z", message: "保留训练集。", status: "queued" }] });
     const user = userEvent.setup();
-
     render(<WorkspacePage projectId={project.id} onBack={vi.fn()} />);
-
-    fireEvent.click(await screen.findByRole("button", { name: /^补充科研需求/ }));
-    const panel = await screen.findByRole("region", {
-      name: "项目主动需求输入"
-    });
-    await user.click(screen.getByRole("radio", { name: /等待当前 Agent 完成/ }));
-    expect(panel).toHaveTextContent("不中断正在工作的 Agent");
-    await user.type(
-      screen.getByLabelText("补充要求、调整方向或添加约束"),
-      "新增不同训练数据规模下的消融实验。"
-    );
-    await user.click(
-      screen.getByRole("button", { name: "提交给 main" })
-    );
-
-    await waitFor(() =>
-      expect(addProjectUserInput).toHaveBeenCalledWith(
-        project.id,
-        "新增不同训练数据规模下的消融实验。"
-      )
-    );
-    expect(await screen.findByText("待投递 1 条")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "将在下一次 main 调度时自动送达"
-    );
+    await user.click(await screen.findByRole("button", { name: /^与 Main 对话/ }));
+    const panel = screen.getByRole("region", { name: "与项目 Main 对话" });
+    expect(within(panel).getByRole("region", { name: "与 Main 的对话记录" })).toHaveTextContent(pending.message);
+    await user.type(within(panel).getByRole("textbox"), "保留训练集。{Enter}");
+    await waitFor(() => expect(addProjectUserInput).toHaveBeenCalledWith(project.id, "保留训练集。",
+      { mode: "chat", requestId: expect.any(String) }));
+    const history = within(panel).getByRole("region", { name: "与 Main 的对话记录" });
+    expect(history).toHaveTextContent("Main 已收到指令");
+    expect(history).toHaveTextContent("已保存，等待 Main 接收");
+    expect(within(history).getAllByRole("listitem").map(row => row.querySelector("p")?.textContent))
+      .toEqual([pending.message, "保留训练集。"]);
   });
 
-  it("explains that input submitted during Main refreshes its live context", async () => {
-    const runningMain: Project = {
-      ...project,
-      status: "running",
-      phase: "main:running",
-      currentAgent: "main",
-      queuedAgent: undefined,
-      userInputs: []
-    };
-    const updated: Project = {
-      ...runningMain,
-      userInputs: [
-        {
-          id: "inp_live_main",
-          status: "pending",
-          createdAt: "2026-08-03T05:00:00.000Z",
-          message: "立即把鲁棒性限制纳入当前判断。",
-          targetMainInvocation: 5
-        }
-      ]
-    };
+  it("sends follow-ups to a busy Main with the same request ID on retry", async () => {
+    const runningMain: Project = { ...project, status: "running", phase: "main:running", currentAgent: "main", queuedAgent: undefined };
     vi.mocked(getProject).mockResolvedValue(runningMain);
-    vi.mocked(addProjectUserInput).mockResolvedValue(updated);
+    vi.mocked(addProjectUserInput).mockRejectedValueOnce(new Error("连接中断")).mockResolvedValue(runningMain);
     const user = userEvent.setup();
-
     render(<WorkspacePage projectId={runningMain.id} onBack={vi.fn()} />);
-
-    fireEvent.click(await screen.findByRole("button", { name: /^补充科研需求/ }));
-    const panel = await screen.findByRole("region", {
-      name: "项目主动需求输入"
-    });
-    await user.click(screen.getByRole("radio", { name: /等待当前 Agent 完成/ }));
-    expect(panel).toHaveTextContent("直接进入新一轮工作上下文");
-    await user.type(
-      screen.getByLabelText("补充要求、调整方向或添加约束"),
-      "立即把鲁棒性限制纳入当前判断。"
-    );
-    await user.click(
-      screen.getByRole("button", { name: "提交给 main" })
-    );
-
-    await waitFor(() =>
-      expect(addProjectUserInput).toHaveBeenCalledWith(
-        runningMain.id,
-        "立即把鲁棒性限制纳入当前判断。"
-      )
-    );
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "包含该输入的新上下文重新启动"
-    );
+    await user.click(await screen.findByRole("button", { name: /^与 Main 对话/ }));
+    const panel = screen.getByRole("region", { name: "与项目 Main 对话" });
+    const input = within(panel).getByRole("textbox");
+    expect(within(panel).queryByRole("radio")).not.toBeInTheDocument();
+    await user.type(input, "分析完以后{Shift>}{Enter}{/Shift}再加一组对照。");
+    expect(addProjectUserInput).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("连接中断");
+    expect(input).toHaveValue("分析完以后\n再加一组对照。");
+    await user.click(within(panel).getByRole("button", { name: "发送给 Main" }));
+    const first = vi.mocked(addProjectUserInput).mock.calls[0];
+    expect(first).toEqual([runningMain.id, "分析完以后\n再加一组对照。", { mode: "chat", requestId: expect.any(String) }]);
+    expect(vi.mocked(addProjectUserInput).mock.calls[1]).toEqual(first);
+    await waitFor(() => expect(input).toHaveValue(""));
+    await user.type(input, "再告诉我选了哪条边。{Enter}");
+    const next = vi.mocked(addProjectUserInput).mock.calls[2];
+    expect(next).toEqual([runningMain.id, "再告诉我选了哪条边。", { mode: "chat", requestId: expect.any(String) }]);
+    expect(next[2]?.requestId).not.toBe(first[2]?.requestId);
   });
 
   it("loads only direct workspace children and opens folders on demand", async () => {
@@ -3674,32 +3655,33 @@ describe("Workspace task progress", () => {
 
     render(<WorkspacePage projectId={completed.id} onBack={vi.fn()} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /^补充科研需求/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^与 Main 对话/ }));
     const panel = await screen.findByRole("region", {
-      name: "项目主动需求输入"
+      name: "与项目 Main 对话"
     });
-    expect(panel).toHaveTextContent("历史结果仍可查看");
+    expect(panel).toHaveTextContent("发送新任务会开始下一轮 Workflow");
     expect(
-      screen.getByRole("button", { name: "提交给 main" })
+      screen.getByRole("button", { name: "发送新任务" })
     ).toBeInTheDocument();
     await user.type(
-      screen.getByLabelText("补充要求、调整方向或添加约束"),
+      screen.getByLabelText("发给 Main 的消息"),
       "新增一组鲁棒性实验。"
     );
     await user.click(
-      screen.getByRole("button", { name: "提交给 main" })
+      screen.getByRole("button", { name: "发送新任务" })
     );
 
     await waitFor(() =>
       expect(addProjectUserInput).toHaveBeenCalledWith(
         completed.id,
-        "新增一组鲁棒性实验。"
+        "新增一组鲁棒性实验。",
+        { mode: "wait", requestId: expect.any(String) }
       )
     );
-    expect(await screen.findByText("待投递 1 条")).toBeInTheDocument();
+    expect(await within(panel).findByText("指令已排队，等待 Main 接收")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "科研流程已重新启动"
+      "项目已开始新一轮"
     );
-    expect(panel).toHaveTextContent("历史结果仍可查看");
+    expect(within(panel).getByRole("region", { name: "与 Main 的对话记录" })).toHaveTextContent("新增一组鲁棒性实验。");
   });
 });

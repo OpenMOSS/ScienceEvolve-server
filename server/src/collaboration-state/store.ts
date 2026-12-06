@@ -1,6 +1,6 @@
 import { projectScheduler } from "../internal/shared/project-runtime-status.js";
 import { assistanceDeliveryText, assistanceReceiptChange, sameAssistanceTask, assistancePrompt, assistanceUpdate, assertAssistanceImmutable,
-  conversationId, conversationPrompt, conversationWorkflowRequestId, isUserConversation, nativeMainMessageText, type MainConversationRecord, type MainInboxRecord,
+  conversationId, conversationPrompt, conversationView, conversationWorkflowRequestId, isUserConversation, nativeMainMessageText, type MainConversationRecord, type MainInboxRecord,
   type MainAssistanceRecord, type MainAssistanceOrigin } from "../main-assistance.js";
 import { assertAgentGateConfigurationUnchanged, requireGateChoice, gateFeedback, gateRunId, prepareGateRun, type GateRun } from "../workflow-gate.js";
 import { failureAttemptHistory, failureAttemptKey, summarizeFailureAttempts } from "../internal/shared/failure-attempt-history.js";
@@ -18,7 +18,8 @@ import { ZodError } from "zod";
 import { deriveProjectRuntimeProjection } from "../project-runtime-projection.js";
 import { ProjectStateReadSnapshots } from "../project-state-read-snapshots.js";
 import { workflowBaseHash } from "../workflow-reconfiguration.js";
-import { workflowAdjustmentRuntimeImpact } from "../workflow-adjustment-impact.js";
+import { conversationWorkflowReceipt, workflowAdjustmentRuntimeImpact } from "../workflow-adjustment-impact.js";
+import { canQueueMainConversation, type MainConversationReceipt } from "../internal/shared/main-conversation.js";
 import { assertWorkflowNotificationContext, buildWorkflowAdjustmentNotification, sameWorkflowNotificationContext,
   workflowNotificationRequest, workflowNotificationReceipt, workflowNotificationReceivedEvent,
   relevantWorkflowAdjustmentNotification, workflowAdjustmentNotificationText,
@@ -5309,12 +5310,16 @@ export class CollaborationStateDatabase {
   private appendWorkflowAdjustmentSubmission(head: HeadRow, submission: WorkflowAdjustmentSubmission, proofHash: string): void {
     assertCredentialFree(submission);
     if (submission.source.kind !== "user") assertAgentGateConfigurationUnchanged(submission.baseSnapshot.orchestration, submission.proposal.orchestration);
+    const source = submission.source;
+    const messageId = source.kind === "main" && (source.scope?.kind === "conversation"
+      ? source.scope.messageId : this.receivedConversationMessage(head.project_id, source.invocationId)?.id);
     this.insertEvent(head, { projectId: head.project_id, eventId: `evt_${randomUUID()}`,
       requestId: `workflow-adjustment-submission:${payloadHash(submission.requestId)}`, workflowRevision: head.workflow_revision,
       agentId: submission.source.kind === "main" ? "main" : submission.source.kind === "scoped_leader" ? submission.source.agentId : undefined,
       invocationId: submission.source.kind === "user" ? undefined : submission.source.invocationId,
       ts: this.isoNow(), type: "workflow.adjustment.submitted",
-      payload: { protocol: "workflow-adjustment-v1", submission, snapshotHash: payloadHash(submission), proofHash } });
+      payload: { protocol: "workflow-adjustment-v1", submission, snapshotHash: payloadHash(submission), proofHash,
+        ...(messageId ? { messageId } : {}) } });
   }
 
   private assertWorkflowAdjustmentBase(expected: WorkflowConfigurationVersion, current: { version: WorkflowConfigurationVersion; snapshot: WorkflowAdjustmentSnapshot }): void {
@@ -5818,9 +5823,9 @@ export class CollaborationStateDatabase {
   /** Bind resource validation to a request submitted independently of the business turn.
    * A later withdrawal, replacement, new owner or authority change is checked
    * again in the publication transaction; this is not an admission lease. */
-  prepareUserWorkflowAdjustmentPublication(projectId: string, requestId: string): UserWorkflowAdjustmentPublicationPreparation {
+  prepareUserWorkflowAdjustmentPublication(projectId: string, requestId: string, completedStandaloneExecutionId?: string): UserWorkflowAdjustmentPublicationPreparation {
     const result = this.mutateProject<ReturnType<CollaborationStateDatabase["checkIndependentWorkflowPublication"]>["value"]>(projectId, undefined,
-      head => this.checkIndependentWorkflowPublication(head, requestId));
+      head => this.checkIndependentWorkflowPublication(head, requestId, undefined, completedStandaloneExecutionId));
     return { ...result.value, revision: result.revision };
   }
 
@@ -5837,7 +5842,7 @@ export class CollaborationStateDatabase {
     });
   }
 
-  private checkIndependentWorkflowPublication(head: HeadRow, requestId: string, sessions?: WorkflowSessionState) {
+  private checkIndependentWorkflowPublication(head: HeadRow, requestId: string, sessions?: WorkflowSessionState, completedStandaloneExecutionId?: string) {
     const projectId = head.project_id, record = this.workflowAdjustment(projectId, requestId);
     if (!record) throw new CollaborationStateError("RECORD_NOT_FOUND", "Workflow adjustment does not exist");
     const source = record.source;
@@ -5871,7 +5876,7 @@ export class CollaborationStateDatabase {
     const attempt = head.active_node_run_id ? this.latestMainRouteAttempt(projectId, head.active_node_run_id) : undefined;
     const rootManagement = attempt?.coordinatorEpoch && typeof attempt.payload.inputId === "string"
       ? { nodeRunId: head.active_node_run_id!, routeEpoch: attempt.coordinatorEpoch, inputId: attempt.payload.inputId } : undefined;
-    const waitingReason = this.workflowAdjustmentWaitingReason(projectId, record, undefined, rootManagement, sessions);
+    const waitingReason = this.workflowAdjustmentWaitingReason(projectId, record, undefined, rootManagement, sessions, completedStandaloneExecutionId);
     if (waitingReason) return wait(waitingReason);
     const impact = workflowAdjustmentRuntimeImpact(record);
     const retainedCompletedGroup = this.projectState(projectId).scopedGroupRuns?.find(group => group.status === "completed" &&
@@ -5901,11 +5906,11 @@ export class CollaborationStateDatabase {
 
   /** Server-only: the runtime validates Gateway/Harness/resources before
    * calling this. Graph, configuration and applied receipt commit together. */
-  publishUserWorkflowAdjustment(projectId: string, requestId: string, validationToken: string, sessions?: WorkflowSessionState): WorkflowAdjustmentPublication & { revision: number } {
+  publishUserWorkflowAdjustment(projectId: string, requestId: string, validationToken: string, sessions?: WorkflowSessionState, completedStandaloneExecutionId?: string): WorkflowAdjustmentPublication & { revision: number } {
     const result = this.mutateProject(projectId, undefined, head => {
       if (this.eventByRequestId(projectId, `serial-workflow-journal:${projectId}`))
         throw new CollaborationStateError("INVALID_STATE_TRANSITION", "Serial publication requires its actual scheduler authority");
-      const checked = this.checkIndependentWorkflowPublication(head, requestId, sessions);
+      const checked = this.checkIndependentWorkflowPublication(head, requestId, sessions, completedStandaloneExecutionId);
       if (!checked.value.ready) return { changed: checked.changed, value: checked.value.publication };
       if (checked.value.validationToken !== validationToken) throw new CollaborationStateError("IDEMPOTENCY_CONFLICT", "Validated user publication does not match its immutable submission");
       const proposal = checked.value.record.proposal;
@@ -6060,7 +6065,8 @@ export class CollaborationStateDatabase {
    * epochs. A native exit or a lifecycle projection cannot discharge work. */
   private workflowAdjustmentWaitingReason(projectId: string, record: WorkflowAdjustmentRecord,
     stoppedManagementInvocationId?: string,
-    rootManagement?: { nodeRunId: string; routeEpoch: number; inputId: string }, sessions?: WorkflowSessionState): string | undefined {
+    rootManagement?: { nodeRunId: string; routeEpoch: number; inputId: string }, sessions?: WorkflowSessionState,
+    completedStandaloneExecutionId?: string): string | undefined {
     const projection = this.projectState(projectId);
     if (projection.frozen || this.projectCancellationIntent(projectId))
       return "等待项目原有暂停/取消收尾，配置调整不解除该状态";
@@ -6161,6 +6167,9 @@ export class CollaborationStateDatabase {
     // finish to its node/epoch/original input and an actual authorized turn,
     // rather than requiring the apply and finish to share a native call.
     const ownRootFinished = rootManagement && this.rootManagementTaskCompleted(projectId, rootManagement);
+    const delivered = completedStandaloneExecutionId && record.source.kind === "main" && record.source.scope?.kind === "conversation"
+      ? legacy.find(e => e.id === completedStandaloneExecutionId && !e.groupRunId && e.status === "succeeded" &&
+          projection.tasks.some(t => t.id === e.taskId && t.currentExecutionId === e.id && t.status === "succeeded")) : undefined;
     for (const node of projection.nodeRuns) {
       if (node.node.kind !== "agent" || !impact.rootNodeChanged(node.node)) continue;
       affectedAgents.add(node.node.agentId);
@@ -6168,6 +6177,13 @@ export class CollaborationStateDatabase {
       if (node.status === "cancelled" && this.database.prepare(`SELECT 1 FROM project_events
         WHERE project_id = ? AND node_run_id = ? AND event_type = 'node.cancelled' LIMIT 1`).get(projectId, node.id)) continue;
       if (ownRootFinished && rootManagement.nodeRunId === node.id) continue;
+      if (delivered?.nodeRunId === node.id && projection.activeNodeRunId === node.id && node.status === "running" &&
+        !projection.routeOutbox.some(route => route.sourceNodeRunId === node.id) &&
+        [record.baseSnapshot.orchestration, record.proposal.orchestration].every(graph => {
+          const id = node.node.nodeId, edges = graph.routes[id];
+          return graph.scopedWorkflow?.rootAgentIds.includes(id) && edges?.length === 1 && edges[0].kind === "strong" &&
+            !(graph.loops ?? []).some(loop => loop.exitTo === id || workflowLoopMembers(graph, loop).includes(id));
+        })) continue;
       return `等待受影响逻辑节点 ${node.id} 完成结果与原生收尾；${node.status} 不代表安全边界`;
     }
     const retainedBinding = projection.scopedGroupRuns?.find(group => this.workflowAdjustmentRetainsOriginalGroup(projectId, record, group.id));
@@ -16395,6 +16411,51 @@ export class CollaborationStateDatabase {
     return this.mainInbox(projectId, "main.conversation.updated") as MainConversationRecord[];
   }
 
+  private receivedConversationMessage(projectId: string, invocationId: string): MainConversationRecord | undefined {
+    return this.mainConversation(projectId).find(message => {
+      const delivery = message.main ?? message.offered;
+      return message.status === "processing" && delivery?.invocationId === invocationId && delivery.receivedAt;
+    });
+  }
+
+  mainConversationHistory(projectId: string): ReturnType<typeof conversationView>[] {
+    return this.readTransaction(() => {
+      const messages = this.mainConversation(projectId);
+      if (!messages.length) return [];
+      const rows = this.database.prepare(`SELECT event_type, request_id, occurred_at,
+        coalesce(json_extract(payload_json,'$.messageId'),json_extract(payload_json,'$.submission.source.scope.messageId')) AS message_id,
+        json_extract(payload_json,'$.submission.requestId') AS adjustment_id,
+        json_extract(payload_json,'$.target.agentId') AS target_agent, json_extract(payload_json,'$.target.invocationId') AS target_invocation,
+        json_extract(payload_json,'$.reason') AS reason FROM project_events WHERE project_id=?
+        AND event_type IN ('workflow.adjustment.submitted','project.agent.stop.requested')
+        AND coalesce(json_extract(payload_json,'$.messageId'),json_extract(payload_json,'$.submission.source.scope.messageId')) IS NOT NULL
+        ORDER BY seq`).all(projectId) as Row[];
+      const workflowIds = rows.filter(row => row.event_type === "workflow.adjustment.submitted").map(row => String(row.adjustment_id));
+      const adjustments = new Map((workflowIds.length ? this.readWorkflowAdjustments(projectId, undefined, workflowIds) : [])
+        .map(record => [record.requestId, record]));
+      const receipts = new Map<string, MainConversationReceipt[]>();
+      for (const row of rows) {
+        let receipt: MainConversationReceipt;
+        if (row.event_type === "workflow.adjustment.submitted") {
+          const record = adjustments.get(String(row.adjustment_id));
+          if (!record) throw new CollaborationStateError("DATABASE_INTEGRITY_FAILED", "Main conversation lost its Workflow adjustment");
+          receipt = conversationWorkflowReceipt(record);
+        } else {
+          const outcome = this.eventByRequestId(projectId, `${row.request_id}:result`);
+          const result = outcome?.payload.result as { status: "stopped" | "failed"; error?: string } | undefined;
+          receipt = { tool: "state_stop_agent", requestId: String(row.request_id), status: result?.status ?? "requested",
+            agentId: String(row.target_agent), invocationId: String(row.target_invocation), submittedAt: String(row.occurred_at),
+            reason: result?.error ?? String(row.reason), ...(result?.status === "stopped" ? { effectiveAt: outcome!.ts } : {}) };
+        }
+        const id = String(row.message_id);
+        const group = receipts.get(id) ?? [];
+        group.push(receipt);
+        receipts.set(id, group);
+      }
+      return messages.map(message => conversationView(message, receipts.get(message.id)));
+    });
+  }
+
   mainInbox(projectId: string, eventType?: "main.assistance.updated" | "main.conversation.updated"): MainInboxRecord[] {
     this.assertOpen();
     const rows = this.database.prepare(`SELECT event.payload_json FROM (
@@ -16413,15 +16474,20 @@ export class CollaborationStateDatabase {
         { agentId: record.origin.agentId, invocationId: record.origin.invocationId }), payload: record as unknown as Record<string, unknown> });
   }
 
-  private mainConversationRunning(projectId: string): boolean {
+  private mainConversationAvailable(projectId: string, operation: "enqueue" | "deliver"): boolean {
     const checkpoint = this.projectStateDocument(projectId, "project.checkpoint")?.value as ProjectState | undefined;
-    if (checkpoint?.archivedAt || checkpoint?.pauseRequest) return false;
-    if (this.projectStateDomain(projectId)?.scheduler === "serial") return checkpoint?.status === "running";
-    const projection = this.projectSchedulingState(projectId);
-    return Boolean(projection && deriveProjectRuntimeProjection(projection, checkpoint).status === "running");
+    if (checkpoint?.archivedAt || this.projectCancellationIntent(projectId) ||
+      (operation === "deliver" && checkpoint?.pauseRequest)) return false;
+    let state: Pick<ProjectState, "status" | "phase"> | undefined = checkpoint;
+    if (this.projectStateDomain(projectId)?.scheduler !== "serial") {
+      const projection = this.projectSchedulingState(projectId);
+      if (!projection) return false;
+      state = deriveProjectRuntimeProjection(projection, checkpoint);
+    }
+    return Boolean(state && (operation === "enqueue" ? canQueueMainConversation(state) : state.status === "running"));
   }
 
-  enqueueMainConversation(projectId: string, message: string, requestId: string | undefined, running: boolean): MainConversationRecord {
+  enqueueMainConversation(projectId: string, message: string, requestId: string | undefined, accepting: boolean): MainConversationRecord {
     return this.mutateProject(projectId, undefined, head => {
       const records = this.mainConversation(projectId), id = conversationId(projectId, requestId ?? randomUUID());
       const prior = records.find(record => record.id === id);
@@ -16429,8 +16495,8 @@ export class CollaborationStateDatabase {
         if (prior.question !== message) throw new CollaborationStateError("IDEMPOTENCY_CONFLICT", "Main conversation requestId was reused with different content");
         return { changed: false, value: prior };
       }
-      if (!running || !this.mainConversationRunning(projectId))
-        throw new CollaborationStateError("INVALID_STATE_TRANSITION", "Main conversation requires a running project");
+      if (!accepting || !this.mainConversationAvailable(projectId, "enqueue"))
+        throw new CollaborationStateError("INVALID_STATE_TRANSITION", "This project is not accepting Main messages");
       this.assertNotFrozen(head);
       const now = this.isoNow();
       const record: MainConversationRecord = { id, version: 1, origin: { kind: "user", projectId }, question: message,
@@ -16445,7 +16511,7 @@ export class CollaborationStateDatabase {
     return this.mutateProject(projectId, undefined, head => {
       const records = this.mainConversation(projectId);
       const next = records.find(item => item.status === "queued");
-      if (!next || records.some(item => item.status === "processing") || !this.mainConversationRunning(projectId)) return { changed: false, value: "" };
+      if (!next || records.some(item => item.status === "processing") || !this.mainConversationAvailable(projectId, "deliver")) return { changed: false, value: "" };
       const checkpoint = this.projectStateDocument(projectId, "project.checkpoint")?.value as ProjectState | undefined;
       const ownsTurn = checkpoint?.currentAgent === "main" && checkpoint.activeInvocationId === invocationId ||
         this.openRuntimeActivities(projectId, false).some(activity => activity.agentId === "main" && activity.invocationId === invocationId &&
@@ -16479,7 +16545,7 @@ export class CollaborationStateDatabase {
       if (!record || !target?.receivedAt || target.invocationId !== invocationId || record.main?.stoppedAt)
         throw new Error("User message has no native receipt in this Main invocation");
       if (record.reply?.text === text) return { changed: false, value: record };
-      if (record.status !== "processing" || !this.mainConversationRunning(projectId)) throw new Error("User message is no longer awaiting this reply");
+      if (record.status !== "processing" || !this.mainConversationAvailable(projectId, "deliver")) throw new Error("User message is no longer awaiting this reply");
       this.assertNotFrozen(head);
       const next = assistanceUpdate(record, { status: "replied", reply: { text, callId, invocationId, savedAt: this.isoNow() } });
       this.insertMainAssistance(head, next);
@@ -16487,9 +16553,9 @@ export class CollaborationStateDatabase {
     }).value;
   }
 
-  closeMainConversations(projectId: string, reason: string, filter?: { invocationId?: string; inputId?: string; offeredOnly?: boolean }): void {
+  closeMainConversations(projectId: string, reason: string, filter?: { invocationId?: string; inputId?: string; processingOnly?: boolean }): void {
     const pending = (record: MainConversationRecord) => (record.status === "queued" || record.status === "processing") &&
-      (!filter?.offeredOnly || Boolean(record.offered)) && (!filter?.invocationId || record.offered?.invocationId === filter.invocationId) &&
+      (!filter?.processingOnly || record.status === "processing") && (!filter?.invocationId || record.offered?.invocationId === filter.invocationId) &&
       (!filter?.inputId || record.offered?.inputId === filter.inputId && !record.offered.receivedAt);
     if (!this.mainConversation(projectId).some(pending)) return;
     this.mutateProject(projectId, undefined, head => {
@@ -16603,8 +16669,14 @@ export class CollaborationStateDatabase {
       const record = inbox.find(item => item.id === id);
       if (!record || record.status !== "queued") return { changed: false, value: undefined };
       const serial = this.projectStateDocument(projectId, "project.checkpoint")?.value as ProjectState | undefined;
-      if (isUserConversation(record) && (!this.mainConversationRunning(projectId) ||
-        inbox.some(item => isUserConversation(item) && item.status === "processing"))) return { changed: false, value: undefined };
+      if (isUserConversation(record)) {
+        const node = head.active_node_run_id ? this.requiredNode(head.active_node_run_id, projectId) : undefined;
+        // The scheduled Main receives its inbox on a tool result, including
+        // the interval between node activation and opening its native turn.
+        if (node?.node_kind === "agent" && node.agent_id === "main" ||
+          !this.mainConversationAvailable(projectId, "deliver") ||
+          inbox.some(item => isUserConversation(item) && item.status === "processing")) return { changed: false, value: undefined };
+      }
       if (inbox.some(item => item.main && !item.main.stoppedAt) || this.scopedAgentHasUnreleasedActivity(projectId, "main") ||
         this.openRuntimeActivities(projectId, false).some(item => item.agentId === "main") ||
         serial?.currentAgent === "main" && serial.activeInvocationId ||
@@ -17911,6 +17983,7 @@ export class CollaborationStateDatabase {
         this.projectStateDomain(projectId)?.scheduler === "serial" && previous.status === "running" && saved.status !== "running"))) {
       for (const record of this.mainConversation(projectId)) {
         if (record.status !== "queued" && record.status !== "processing") continue;
+        if (record.status === "queued" && canQueueMainConversation(saved)) continue;
         this.insertMainAssistance(head, assistanceUpdate(record, { status: record.status === "queued" ? "failed" : "unknown",
           error: "Project left its running state before Main replied" }));
       }
@@ -17992,9 +18065,10 @@ export class CollaborationStateDatabase {
       if (!target) projectStateError("INVALID_STATE_TRANSITION", "The specified Agent invocation is not currently active", {
         agentId: input.agentId, invocationId: input.invocationId
       });
+      const message = this.receivedConversationMessage(principal.projectId, principal.invocationId);
       this.insertEvent(head, { projectId: principal.projectId, eventId: `evt_${randomUUID()}`, requestId,
         agentId: principal.agentId, invocationId: principal.invocationId, ts: this.isoNow(), type: "project.agent.stop.requested",
-        payload: { requestHash, target, reason: input.reason, callId: input.callId } });
+        payload: { requestHash, target, reason: input.reason, callId: input.callId, ...(message ? { messageId: message.id } : {}) } });
       return { changed: true, value: { requestId, target } };
     }).value;
   }
@@ -18078,7 +18152,7 @@ export class CollaborationStateDatabase {
 
   private assertMainConversationAuthority(projectId: string, record: MainConversationRecord | undefined): void {
     if (!record?.main?.receivedAt || record.status !== "processing" || record.main.stoppedAt ||
-      record.main.writerEpoch !== this.lease.epoch || !this.mainConversationRunning(projectId) || this.projectCancellationIntent(projectId) ||
+      record.main.writerEpoch !== this.lease.epoch || !this.mainConversationAvailable(projectId, "deliver") ||
       !this.database.prepare("SELECT 1 FROM lane_leases WHERE project_id=? AND lane='management' AND owner_kind='coordinator' AND owner_id=?")
         .get(projectId, `main-assistance:${record.main.invocationId}`))
       projectStateError("STATE_SCOPE_DENIED", "User message has no active Main authority");

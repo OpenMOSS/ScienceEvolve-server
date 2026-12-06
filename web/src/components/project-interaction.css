@@ -265,18 +265,12 @@
 
 .project-interaction-composer-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
+  justify-content: flex-end;
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
 
-.project-interaction-composer-action {
-  margin-inline-start: auto;
-}
-
-.project-interaction-composer-action .button {
+.project-interaction-composer-toolbar .button {
   min-height: 34px;
   padding-inline: 12px;
   white-space: nowrap;
@@ -296,76 +290,28 @@
   line-height: 1.55;
 }
 
-.project-request-queue {
-  color: var(--ink);
-  font-size: 13px;
-}
-
-.project-request-queue summary {
-  width: fit-content;
-  padding: 4px 0;
-  color: var(--accent);
-  cursor: pointer;
-  font-weight: 650;
-}
-
-.project-request-queue ul {
-  display: grid;
-  justify-items: end;
-  gap: 8px;
-  max-height: 220px;
-  margin: 8px 0 0;
-  padding: 0 6px 0 0;
+.main-conversation {
+  max-height: min(42dvh, 390px);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.main-conversation ol {
+  display: grid;
+  gap: 16px;
   list-style: none;
-}
-
-.project-request-modes {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
   margin: 0;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-soft);
+  padding: 4px;
 }
-
-.project-request-modes label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 29px;
-  padding: 4px 7px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  cursor: pointer;
-  font-size: 12px;
-}
-
-.project-request-modes input {
-  margin: 0;
-  accent-color: var(--accent);
-}
-
-.project-request-modes label:has(input:checked) {
-  color: var(--accent);
-  border-color: var(--border);
-  background: var(--surface);
-}
-
-.project-request-modes label[data-interrupt]:has(input:checked) {
-  color: #9b422c;
-  border-color: #e4bfaf;
-  background: #fff5ef;
-}
-
-.project-request-modes label:has(input:disabled) {
-  color: var(--muted);
-  cursor: default;
+.main-conversation li { display: grid; gap: 5px; }
+.main-conversation p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.main-conversation .project-interaction-user-message { justify-self: end; }
+.main-conversation small { color: var(--muted); }
+.main-control-receipt {
+  display: grid;
+  gap: 3px;
+  border-inline-start: 2px solid var(--accent);
+  padding-inline-start: 10px;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 480px) {

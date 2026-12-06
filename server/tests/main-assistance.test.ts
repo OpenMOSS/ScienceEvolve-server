@@ -57,7 +57,7 @@ describe("Main assistance durable task binding", () => {
     await expect(prepareConversationSession(state, request, database)).rejects.toThrow(/disagrees/);
   });
 
-  it("retains the true user delivery state after pause and restart without replaying the message", async () => {
+  it("preserves queued Main messages across pause and restart without replaying an observed message", async () => {
     const f = await fixture();
     const first = f.db.enqueueMainConversation("p", "Did the task run?", "one", true);
     const later = f.db.enqueueMainConversation("p", "And its result?", "two", true);
@@ -70,12 +70,30 @@ describe("Main assistance durable task binding", () => {
     f.db.observeMainConversationInput("p", claimed.invocationId, f.session, frame);
     f.checkpoint(f.origin.taskId, "paused"); f.reopen();
     expect(f.db.mainConversation("p")).toMatchObject([{ id: first.id, status: "unknown", main: { receivedAt: expect.any(String) } },
-      { id: later.id, status: "failed" }]);
+      { id: later.id, status: "queued" }]);
+    expect(f.db.claimMainAssistance("p", later.id)).toBeUndefined();
     expect(() => f.db.replyToProjectUser("p", first.id, claimed.invocationId, "from stale turn", "reply")).toThrow();
     f.db.releaseMainAssistance("p", first.id, claimed.invocationId);
     f.checkpoint(f.origin.taskId);
     expect(f.db.enqueueMainConversation("p", first.question, "one", true)).toMatchObject({ id: first.id, status: "unknown" });
+    const resumed = f.db.claimMainAssistance("p", later.id)!.main!;
+    expect(resumed.text).toContain(later.question);
     expect(f.db.claimMainAssistance("p", later.id)).toBeUndefined();
+    f.db.observeMainConversationInput("p", resumed.invocationId, f.session, { ...frame, invocationId: resumed.invocationId, message: resumed.text });
+    expect(f.db.replyToProjectUser("p", later.id, resumed.invocationId, "Done", "reply")).toMatchObject({ id: later.id, status: "replied" });
+  });
+
+  it("admits Main chat while a project waits and rejects new messages once it completes", async () => {
+    const f = await fixture();
+    for (const status of ["queued", "retrying", "paused"]) {
+      f.checkpoint(undefined, status);
+      const queued = f.db.enqueueMainConversation("p", status, status, true);
+      expect(queued.status).toBe("queued");
+      expect(f.db.claimMainAssistance("p", queued.id)).toBeUndefined();
+    }
+    f.checkpoint(undefined, "completed");
+    expect(f.db.mainConversationHistory("p").map(row => row.status)).toEqual(["failed", "failed", "failed"]);
+    expect(() => f.db.enqueueMainConversation("p", "Any progress?", "closed", true)).toThrow(/not accepting/);
   });
 
   it("MA-03/04 deduplicates requests only within the same task and refuses changed questions or Sessions", async () => {

@@ -105,6 +105,8 @@ import {
   StatusBadge
 } from "../components/Common";
 import { ProjectInteractionComposer } from "../components/ProjectInteractionComposer";
+import { MainConversation } from "../components/MainConversation";
+import { canQueueMainConversation } from "../../../server/src/internal/shared/main-conversation.js";
 import { AgentCallGraph } from "../components/AgentCallGraph";
 import { ProjectStopDialog } from "../components/ProjectStopDialog";
 import { usesCollaborationScheduler } from "../project-status";
@@ -3076,7 +3078,12 @@ export function WorkspacePage({
   const [interaction, setInteraction] = useState<"request" | "explainer">();
   const interactionDrawer = useRef<HTMLElement>(null);
   const interactionTrigger = useRef<HTMLButtonElement | null>(null);
+  const mainMessageInput = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
+    if (interaction === "request" && mainMessageInput.current) {
+      mainMessageInput.current.focus({ preventScroll: true });
+      return;
+    }
     if (interaction) interactionDrawer.current?.querySelector<HTMLButtonElement>(
       '[data-active-panel="true"] .project-interaction-close'
     )?.focus({ preventScroll: true });
@@ -3089,15 +3096,13 @@ export function WorkspacePage({
     "pause" | "resume" | "cancel" | undefined
   >();
   const [actionError, setActionError] = useState("");
-  const [userResponse, setUserResponse] = useState("");
-  const [userResponseLoading, setUserResponseLoading] = useState(false);
-  const [userResponseError, setUserResponseError] = useState("");
   const [projectUserInput, setProjectUserInput] = useState("");
   const [projectUserInputLoading, setProjectUserInputLoading] = useState(false);
   const [projectUserInputError, setProjectUserInputError] = useState("");
   const [projectUserInputNotice, setProjectUserInputNotice] = useState("");
-  const [chosenInputMode, chooseInputMode] = useState<"chat" | "wait" | "interrupt">();
-  const projectUserInputRequestId = useRef<string>();
+  const draftContext = useRef<string>();
+  const draftRequest = useRef<{ context: string; requestId: string }>();
+  const sendingRequest = useRef<string>();
   const [modelOptions, setModelOptions] = useState<string[]>(DEFAULT_MODELS);
   const [workflowHarnessCatalog, setWorkflowHarnessCatalog] = useState<HarnessCatalogEntry[]>([]);
   const [recommendationGateways, setRecommendationGateways] = useState<GatewayRecord[]>([]);
@@ -3181,13 +3186,15 @@ export function WorkspacePage({
     return projectRefreshRef.current.scheduler;
   }, [projectId, fetchProjectSnapshot]);
   const mainDecisionRequired = project?.status === "interrupted" && project.phase === "collaboration:main-route-required";
-  const projectUserInputMode = chosenInputMode ?? (project?.status === "running" && !project.archivedAt ? "chat" : "wait");
-  const selectInputMode = (mode: typeof projectUserInputMode) => {
-    chooseInputMode(mode);
-    projectUserInputRequestId.current = undefined;
-    setProjectUserInputNotice("");
-    setProjectUserInputError("");
-  };
+  const intervention = project?.phase === "user-intervention-required" && project.userIntervention?.status === "pending"
+    ? project.userIntervention : undefined;
+  const waitingForUser = Boolean(intervention);
+  const startsNewCycle = project?.status === "completed";
+  const messageContext = intervention?.id ?? (startsNewCycle ? "new-task" : mainDecisionRequired ? "main-decision" : "chat");
+  const sendLabel = startsNewCycle ? "发送新任务" : waitingForUser ? "回复 Main 并继续" : "发送给 Main";
+  const draftContextChanged = Boolean(projectUserInput.trim() && draftContext.current !== messageContext && messageContext !== "chat");
+  const canAddProjectUserInput = Boolean(project && !project.archivedAt && (startsNewCycle || canQueueMainConversation(project)));
+  const canSendProjectInput = canAddProjectUserInput && Boolean(projectUserInput.trim()) && !projectUserInputLoading;
   const loadProject = useCallback(() => getProjectRefresh().refresh(), [getProjectRefresh]);
   const scheduleProjectRefresh = useCallback(() => getProjectRefresh().schedule(), [getProjectRefresh]);
 
@@ -3195,7 +3202,8 @@ export function WorkspacePage({
     if (liveRuntime || detailBehindCard) scheduleProjectRefresh();
   }, [liveRuntime?.stateRevision, detailBehindCard, scheduleProjectRefresh]);
 
-  const awaitingMainReply = project?.mainConversation?.some(item => item.status === "queued" || item.status === "processing");
+  const awaitingMainReply = project?.mainConversation?.some(item => item.status === "queued" || item.status === "processing" ||
+    item.receipts?.some(receipt => receipt.status === "pending" || receipt.status === "requested"));
   useEffect(() => {
     if (!awaitingMainReply) return;
     const refresh = () => { if (document.visibilityState === "visible") scheduleProjectRefresh(); };
@@ -3204,8 +3212,10 @@ export function WorkspacePage({
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [awaitingMainReply, scheduleProjectRefresh]);
   useEffect(() => {
-    chooseInputMode(undefined);
-    projectUserInputRequestId.current = undefined;
+    draftContext.current = undefined;
+    draftRequest.current = undefined;
+    sendingRequest.current = undefined;
+    setProjectUserInputLoading(false);
     setProjectUserInput("");
     setProjectUserInputNotice("");
     setProjectUserInputError("");
@@ -3524,73 +3534,41 @@ export function WorkspacePage({
     }
   };
 
-  const submitUserResponse = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const message = userResponse.trim();
-    if (!message) {
-      setUserResponseError("请输入回复内容。");
-      return;
-    }
-    setUserResponseLoading(true);
-    setUserResponseError("");
-    try {
-      const updated = await respondToUserIntervention(projectId, message);
-      setProject(updated);
-      setUserResponse("");
-      await loadProject();
-    } catch (reason) {
-      setUserResponseError(
-        reason instanceof Error ? reason.message : "回复发送失败"
-      );
-    } finally {
-      setUserResponseLoading(false);
-    }
-  };
-
   const submitProjectUserInput = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!canSendProjectInput || sendingRequest.current) return;
     const message = projectUserInput.trim();
-    if (!message) {
-      setProjectUserInputError("请输入要补充的科研需求。");
-      return;
-    }
+    const requestId = draftRequest.current?.context === messageContext ? draftRequest.current.requestId
+      : `ui-${typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+    draftRequest.current = { context: messageContext, requestId };
+    sendingRequest.current = requestId;
+    mainMessageInput.current?.focus({ preventScroll: true });
     setProjectUserInputLoading(true);
     setProjectUserInputError("");
     setProjectUserInputNotice("");
-    const restartsCompletedProject = projectUserInputMode !== "chat" && project?.status === "completed";
-    const interruptingRunningAgent =
-      projectUserInputMode === "interrupt" && project?.status === "running" && Boolean(project.currentAgent);
-    const requestId = projectUserInputRequestId.current ?? (
-      `ui-${typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
-    );
-    projectUserInputRequestId.current = requestId;
     try {
-      const updated = projectUserInputMode === "wait" && !mainDecisionRequired
-        ? await addProjectUserInput(projectId, message)
-        : await addProjectUserInput(projectId, message, {
-            mode: projectUserInputMode,
-            requestId
-          });
+      const updated = waitingForUser
+        ? await respondToUserIntervention(projectId, message)
+        : await addProjectUserInput(projectId, message, { mode: startsNewCycle || mainDecisionRequired ? "wait" : "chat", requestId });
+      if (sendingRequest.current !== requestId) return;
       setProject(current => mergeProjectSnapshot(current, updated));
-      setProjectUserInput("");
-      chooseInputMode(undefined);
-      projectUserInputRequestId.current = undefined;
-      setProjectUserInputNotice(
-        projectUserInputMode === "chat" ? "消息已保存，可在对话记录中查看 Main 的接收状态和答复。" : restartsCompletedProject
-          ? "需求已提交给 main，科研流程已重新启动；历史结果仍可查看。"
-          : mainDecisionRequired ? "指令已提交给 Main，原任务已排入调度。"
-          : interruptingRunningAgent
-            ? "需求已持久化，正在中断当前 Agent 并保存断点；完成后由 Main 接管。"
-            : "需求已提交，当前 Agent 完成后将以包含该输入的新上下文重新启动，并将在下一次 main 调度时自动送达。"
-      );
+      if (draftRequest.current?.requestId === requestId) {
+        draftRequest.current = undefined;
+        draftContext.current = undefined;
+        setProjectUserInput("");
+        if (mainDecisionRequired) setProjectUserInputNotice("原节点已重新排入调度。");
+        if (startsNewCycle) setProjectUserInputNotice("新任务已提交给 Main，项目已开始新一轮。");
+      }
     } catch (reason) {
-      setProjectUserInputError(
-        reason instanceof Error ? reason.message : "主动需求提交失败"
-      );
+      if (sendingRequest.current === requestId) {
+        setProjectUserInputError(reason instanceof Error ? reason.message : "消息发送失败");
+      }
     } finally {
-      setProjectUserInputLoading(false);
+      if (sendingRequest.current === requestId) {
+        sendingRequest.current = undefined;
+        setProjectUserInputLoading(false);
+      }
     }
   };
 
@@ -3706,24 +3684,14 @@ export function WorkspacePage({
     );
   }
 
-  const waitingForUser =
-    project?.phase === "user-intervention-required" &&
-    project.userIntervention?.status === "pending";
   const mainRecoveryRequired =
     project?.status === "paused" &&
     project.phase === "main-recovery-required";
   const gatewayRecoveryRequired =
     project?.status === "paused" &&
     project.phase === "gateway-recovery-required";
-  const canAddProjectUserInput = project && ![
-    "cancelled",
-    "cancelling",
-    "stopped",
-    "failed"
-  ].includes(project.status);
-  const pendingProjectUserInputs = (project?.userInputs ?? []).filter(
-    (input) => input.status === "pending"
-  );
+  const pendingMainMessages = (project?.mainConversation?.filter(message => message.status === "queued").length ?? 0)
+    + (project?.userInputs?.filter(input => input.status === "pending").length ?? 0);
   const canExplain = workflowHarnessCatalog.some((item) => item.available && harnessSupportsPurpose(item, "explainer"));
   const performanceProject = project && { ...project, performance: performanceResults };
   const metrics = displayProject && resolvePerformanceMetrics(performanceResults, livePerformance, displayProject.status);
@@ -3736,7 +3704,7 @@ export function WorkspacePage({
         actions={project && {
           pending: actionLoading, onWorkflow: () => setWorkflowAdjustmentOpen(true),
           onPause: () => void doAction("pause"), onResume: () => void doAction("resume"), onStop: () => setCancelOpen(true),
-          canExplain, pendingInputs: pendingProjectUserInputs.length, interaction,
+          canExplain, pendingInputs: pendingMainMessages, interaction,
           onInteraction: (view, trigger) => {
             interactionTrigger.current = trigger;
             setInteraction(current => current === view ? undefined : view);
@@ -3757,130 +3725,54 @@ export function WorkspacePage({
           <div id="workspace-user-request" data-active-panel={interaction === "request"} hidden={interaction !== "request"}>
             <section
               className="project-request-panel project-interaction-surface"
-              aria-label="项目主动需求输入"
+              aria-label="与项目 Main 对话"
             >
-            <div className="project-explainer-heading">
-              <div>
-                <span className="project-explainer-icon"><MessageSquareText size={18} aria-hidden="true" /></span>
-                <span><strong>补充科研需求</strong><small>发送给 Main</small></span>
+              <div className="project-explainer-heading">
+                <div>
+                  <span className="project-explainer-icon"><MessageSquareText size={18} aria-hidden="true" /></span>
+                  <span><strong>与项目 Main 对话</strong></span>
+                </div>
+                <button type="button" className="project-interaction-close" aria-label="关闭项目面板" title="关闭" onClick={closeInteraction}><X size={17} /></button>
               </div>
-              <button type="button" className="project-interaction-close" aria-label="关闭项目面板" title="关闭" onClick={closeInteraction}><X size={17} /></button>
-            </div>
-            <div className="project-request-body">
-                {canAddProjectUserInput && <p className="project-request-context">
-                  {projectUserInputMode === "chat"
-                    ? "消息发送给 Main，当前 Agent 继续工作。"
-                    : projectUserInputMode === "interrupt"
-                    ? "保存当前断点与部分输出后，由 Main 接管。"
-                    : mainDecisionRequired ? "补充指令将交给 Main 处理当前节点的下一步决定。"
-                    : project.status === "completed"
-                    ? "输入会保留在当前项目并由 main 重新启动科研流程。历史结果仍可查看，main 会根据新的需求重新安排工作。"
-                    : project.status === "running" && project.currentAgent === SYSTEM_CONTROLLER_AGENT
-                      ? "输入会先持久化，当前 main 完成后直接进入新一轮工作上下文（包含该输入）；不会中断正在进行的调用。"
-                      : "输入会保存在当前科研任务中，不中断正在工作的 Agent；当前调用完成后进入新一轮工作上下文，并在下一次 main 调度时作为用户上下文送达。"}
-                </p>}
-                {pendingProjectUserInputs.length > 0 && (
-                  <details className="project-request-queue" aria-label="待投递用户需求">
-                    <summary>待投递 {pendingProjectUserInputs.length} 条</summary>
-                    <ul>
-                      {pendingProjectUserInputs.map((input) => (
-                        <li className="project-interaction-user-message" key={input.id}>{input.message}</li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-          {Boolean(project.mainConversation?.length) && (
-            <section aria-label="与 Main 的对话记录">
-              <ul>{project.mainConversation!.map(item => <li key={item.id}>
-                <p><strong>你</strong>　{item.message}</p>
-                <small>{item.status === "replied" ? "Main 已回复" : item.status === "unknown" ? "处理结果未确认"
-                  : item.status === "failed" ? "处理失败" : item.receivedAt ? "Main 已收到" : "已保存，等待 Main 接收"}
-                  {item.status === "unknown" || item.status === "failed" ? item.receivedAt ? " · Main 已收到" : " · 接收未确认" : ""}
-                </small>
-                {item.reply && <p><strong>Main</strong>　{item.reply}</p>}
-                {item.error && <p>{item.error}</p>}
-              </li>)}</ul>
-            </section>
-          )}
+              <div className="project-request-body">
+                <MainConversation key={project.id} project={project} active={interaction === "request"} />
                 {canAddProjectUserInput ? (
                   <form className="project-interaction-form" onSubmit={submitProjectUserInput}>
+                    {waitingForUser ? <p className="project-request-context">Main 正在等你的回复。登录或授权请在外部完成，凭据请留在本地。</p>
+                      : startsNewCycle ? <p className="project-request-context">项目已完成。发送新任务会开始下一轮 Workflow。</p>
+                      : mainDecisionRequired ? <p className="project-request-context">你的消息会交给 Main，继续当前节点的选路。</p>
+                      : project.status !== "running" ? <p className="project-request-context">消息将在项目恢复运行后送达 Main。</p> : null}
+                    {draftContextChanged && <p className="project-request-context">项目状态已变化。草稿已保留，点击「{sendLabel}」可发送。</p>}
                     <ProjectInteractionComposer
                       textarea={{
-                        "aria-label": projectUserInputMode === "chat" ? "发给 Main 的消息" : "补充要求、调整方向或添加约束",
+                        ref: mainMessageInput,
+                        "aria-label": "发给 Main 的消息",
                         value: projectUserInput,
-                        onChange: (event) => {
-                          if (event.target.value) chooseInputMode(projectUserInputMode);
+                        onKeyDown: event => {
+                          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                          event.preventDefault();
+                          if (!event.repeat && !draftContextChanged && canSendProjectInput) event.currentTarget.form?.requestSubmit();
+                        },
+                        onChange: event => {
+                          draftContext.current = messageContext;
+                          draftRequest.current = undefined;
                           setProjectUserInput(event.target.value);
-                          if (projectUserInputError) setProjectUserInputError("");
-                          if (projectUserInputNotice) setProjectUserInputNotice("");
+                          setProjectUserInputError("");
+                          setProjectUserInputNotice("");
                         },
                         rows: 3,
                         maxLength: 100_000,
-                        placeholder: projectUserInputMode === "chat" ? "例如：当前实验做到哪一步了？" : "例如：新增一个消融实验，并优先比较不同训练数据规模下的表现。"
+                        placeholder: "给 Main 发消息…"
                       }}
-                      options={
-                        <fieldset
-                          className="project-request-modes"
-                          aria-label="主动需求处理模式"
-                          disabled={projectUserInputLoading || project.status === "interrupting"}
-                        >
-                          {(project.status === "running" && !project.archivedAt || projectUserInputMode === "chat") && (
-                            <label>
-                              <input type="radio" name="project-user-input-mode" value="chat" checked={projectUserInputMode === "chat"}
-                                disabled={project.status !== "running" || Boolean(project.archivedAt)} onChange={() => selectInputMode("chat")} />
-                              <span>与 Main 对话</span>
-                            </label>
-                          )}
-                          <label>
-                            <input
-                              type="radio"
-                              name="project-user-input-mode"
-                              value="wait"
-                              checked={projectUserInputMode === "wait"}
-                              onChange={() => selectInputMode("wait")}
-                            />
-                            <span>等待当前 Agent 完成</span>
-                          </label>
-                          <label data-interrupt>
-                            <input
-                              type="radio"
-                              name="project-user-input-mode"
-                              value="interrupt"
-                              checked={projectUserInputMode === "interrupt"}
-                              onChange={() => selectInputMode("interrupt")}
-                              disabled={!(project.status === "running" && Boolean(project.currentAgent))}
-                            />
-                            <span>立即中断当前 Agent</span>
-                          </label>
-                        </fieldset>
-                      }
-                      action={<Button
-                        type="submit"
-                        variant="primary"
-                        icon={<Send size={16} />}
-                        loading={projectUserInputLoading}
-                        disabled={!projectUserInput.trim() || projectUserInputLoading ||
-                          projectUserInputMode === "chat" && (project.status !== "running" || Boolean(project.archivedAt))}
-                      >
-                        {projectUserInputMode === "chat" ? "发送给 Main" : "提交给 main"}
-                      </Button>}
+                      action={<Button type="submit" variant="primary" icon={<Send size={16} />}
+                        loading={projectUserInputLoading} disabled={!canSendProjectInput}>{sendLabel}</Button>}
                     />
-                    {projectUserInputError && (
-                      <span className="project-user-input-error" role="alert">
-                        {projectUserInputError}
-                      </span>
-                    )}
-                    {projectUserInputNotice && (
-                      <span className="project-user-input-notice" role="status">
-                        <CheckCircle2 size={14} />
-                        {projectUserInputNotice}
-                      </span>
-                    )}
+                    {projectUserInputError && <span className="project-user-input-error" role="alert">{projectUserInputError}</span>}
+                    {projectUserInputNotice && <span className="project-user-input-notice" role="status"><CheckCircle2 size={14} />{projectUserInputNotice}</span>}
                   </form>
-                ) : (
-                  <small>该科研任务已经结束，不能再添加待处理需求。</small>
-                )}
-            </div>
+                ) : <small>{project.status === "draft" ? "项目启动后即可给 Main 发消息。"
+                  : project.archivedAt ? "项目已归档，对话记录可查看。" : "当前项目已结束，对话记录可查看。"}</small>}
+              </div>
             </section>
           </div>
           {canExplain && <div id="workspace-project-explainer" data-active-panel={interaction === "explainer"} hidden={interaction !== "explainer"}>
@@ -3900,9 +3792,8 @@ export function WorkspacePage({
           </div>
           <Button icon={<MessageSquareText size={16} />} onClick={event => {
             interactionTrigger.current = event.currentTarget;
-            selectInputMode("wait");
             setInteraction("request");
-          }}>向 Main 补充指令</Button>
+          }}>与 Main 对话</Button>
         </section>
       )}
       {project.status === "interrupted" && !mainDecisionRequired && !project.interruptionSnapshot && (
@@ -4023,39 +3914,10 @@ export function WorkspacePage({
                 </ul>
               </div>
             )}
-            <form onSubmit={submitUserResponse}>
-              <label htmlFor="user-intervention-response">
-                回复流程
-              </label>
-              <textarea
-                id="user-intervention-response"
-                value={userResponse}
-                onChange={(event) => {
-                  setUserResponse(event.target.value);
-                  if (userResponseError) setUserResponseError("");
-                }}
-                rows={4}
-                maxLength={100_000}
-                placeholder="例如：我已在终端完成 GitHub 登录，请重新检查。"
-              />
-              <small>
-                请在外部完成登录或授权；不要在这里粘贴密码、Token、API Key 或私钥。
-              </small>
-              {userResponseError && (
-                <span className="user-intervention-error" role="alert">
-                  {userResponseError}
-                </span>
-              )}
-              <Button
-                type="submit"
-                variant="primary"
-                icon={<Send size={16} />}
-                loading={userResponseLoading}
-                disabled={!userResponse.trim()}
-              >
-                回复并继续科研流程
-              </Button>
-            </form>
+            <Button icon={<MessageSquareText size={16} />} onClick={event => {
+              interactionTrigger.current = event.currentTarget;
+              setInteraction("request");
+            }}>回复 Main</Button>
           </div>
         </section>
       )}

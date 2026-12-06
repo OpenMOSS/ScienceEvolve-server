@@ -4,18 +4,14 @@ import "./project-interaction.css";
 
 interface ProjectInteractionComposerProps {
   textarea: ComponentProps<"textarea">;
-  options?: ReactNode;
   action: ReactNode;
 }
 
-export function ProjectInteractionComposer({ textarea, options, action }: ProjectInteractionComposerProps) {
+export function ProjectInteractionComposer({ textarea, action }: ProjectInteractionComposerProps) {
   return (
     <div className="project-interaction-composer">
       <textarea {...textarea} />
-      <div className="project-interaction-composer-toolbar">
-        {options}
-        <div className="project-interaction-composer-action">{action}</div>
-      </div>
+      <div className="project-interaction-composer-toolbar">{action}</div>
     </div>
   );
 }

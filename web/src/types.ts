@@ -1376,7 +1376,8 @@ export interface Project {
   activeNodeRunId?: NodeRunId;
   mainAssistance?: MainAssistanceRecord[];
   mainConversation?: Array<{ id: string; message: string; createdAt: string;
-    status: "queued" | "processing" | "replied" | "failed" | "unknown"; receivedAt?: string; reply?: string; error?: string }>;
+    status: "queued" | "processing" | "replied" | "failed" | "unknown"; receivedAt?: string; reply?: string; error?: string;
+    receipts?: import("../../server/src/internal/shared/main-conversation.js").MainConversationReceipt[] }>;
   workflowGates?: import("../../server/src/internal/shared/workflow-gate.js").GateRun[];
   nodeRuns?: NodeRun[];
   groupRuns?: GroupRun[];

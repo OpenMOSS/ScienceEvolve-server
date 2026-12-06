@@ -99,7 +99,7 @@ export function WorkspaceHeader({ projectId, project, onBack, phase, metrics, ac
       <div className="project-interaction-actions" role="group" aria-label="项目操作">
         <button type="button" disabled={!actions} aria-expanded={actions?.interaction === "request"} aria-controls="workspace-user-request"
           onClick={event => actions?.onInteraction("request", event.currentTarget)}>
-          <MessageSquareText size={16} aria-hidden="true" />补充科研需求
+          <MessageSquareText size={16} aria-hidden="true" />与 Main 对话
           {actions && actions.pendingInputs > 0 && <span>{actions.pendingInputs} 待投递</span>}
         </button>
         {(!actions || actions.canExplain) && <button type="button" disabled={!actions} aria-expanded={actions?.interaction === "explainer"}
