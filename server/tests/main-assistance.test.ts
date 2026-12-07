@@ -5,8 +5,8 @@ import path from "node:path";
 import { CollaborationStateDatabase } from "../src/collaboration-state/index.js";
 import { enqueueMainAssistance, assistanceUpdate, type MainAssistanceJournal, type MainAssistanceOrigin } from "../src/main-assistance.js";
 import type { AgentRunRequest, ProjectState } from "../src/types.js";
-import { prepareConversationSession } from "../src/main-conversation-binding.js";
-import { collaborationSessionKey } from "../src/internal/shared/collaboration-session-key.js";
+import { bindMainConversation, prepareConversationSession } from "../src/main-conversation-binding.js";
+import { openCollaborationStateWorker } from "../src/collaboration-state/database-worker.js";
 const roots: string[] = [], databases: CollaborationStateDatabase[] = [];
 afterEach(async () => { databases.splice(0).forEach(db => db.close()); await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true }))); });
 async function fixture() {
@@ -40,21 +40,25 @@ async function fixture() {
       db = CollaborationStateDatabase.open(options); databases.push(db); } };
 }
 describe("Main assistance durable task binding", () => {
-  it("uses the last native Main binding for a legacy Git conversation when the checkpoint has no session", async () => {
+  it("resumes the checkpoint's v3 Main session across routes and rejects a replacement", async () => {
     const f = await fixture();
-    const context = { role: "leader" as const, routeScopeId: "original-route", nodeRunId: "node", coordinatorEpoch: 2 };
-    const state = { id: "p", git: { enabled: true }, orchestration: { schemaVersion: 2 } } as ProjectState;
-    const request = { project: structuredClone(state), executionContext: { ...context, routeScopeId: "main-assistance-p" } } as AgentRunRequest;
-    const binding = { projectId: "p", agentId: "main", invocationId: "inv-original", worktreePath: "/original", runtimePath: "/runtime",
-      executionContext: context, session: f.session };
-    const database = { latestAgentNativeSessionBinding: async () => binding };
-    const key = await prepareConversationSession(state, request, database);
-    expect(key).toBe(collaborationSessionKey("main", context));
-    expect(request.project.agentSessions?.main).toEqual(f.session);
-    expect(request.project.agentSessions?.[collaborationSessionKey("main", request.executionContext)]).toEqual(f.session);
-    expect(state.agentSessions).toBeUndefined();
-    state.agentSessions = { [key]: { ...f.session, nativeId: "different" } };
-    await expect(prepareConversationSession(state, request, database)).rejects.toThrow(/disagrees/);
+    const state = { id: "p", git: { enabled: true }, orchestration: { schemaVersion: 3 },
+      agentSessions: { main: f.session }, agentSessionIds: { main: f.session.nativeId } } as ProjectState;
+    const request = { agent: "main", kind: "main", invocationId: "inv-chat", project: { ...state, agentSessions: {} },
+      executionContext: { role: "leader", routeScopeId: "main-assistance-p", nodeRunId: "node", coordinatorEpoch: 2 } } as AgentRunRequest;
+    expect(prepareConversationSession(state, request)).toBe("main");
+    expect(request.project.agentSessions).toEqual({ main: f.session });
+    expect(request.project.agentSessions).not.toBe(state.agentSessions);
+    expect(request.resumeThreadId).toBe(f.session.nativeId);
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "main-session-")); roots.push(root);
+    const database = await openCollaborationStateWorker({ databasePath: path.join(root, "state.sqlite"),
+      serviceId: "test", hostId: "test", topology: "single-host" });
+    try {
+      bindMainConversation(request, database, () => true, "chat_current");
+      await request.onDurableSessionStarted!(f.session, f.session.nativeId);
+      await expect(request.onDurableSessionStarted!({ ...f.session, nativeId: "replacement" }, "replacement"))
+        .rejects.toThrow(/original native session/);
+    } finally { await database.close(); }
   });
 
   it("preserves queued Main messages across pause and restart without replaying an observed message", async () => {
