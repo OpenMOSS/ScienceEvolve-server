@@ -560,7 +560,11 @@ export async function writePiModels(
     providers: {
       openfars: {
         baseUrl: protocol === "anthropic-messages" ? baseUrl.replace(/\/v1\/?$/, "") : baseUrl,
-        api: { "chat-completions": "openai-completions", responses: "openai-responses", "anthropic-messages": "anthropic-messages" }[protocol],
+        api: protocol === "responses"
+          ? "openai-responses"
+          : protocol === "anthropic-messages"
+            ? "anthropic-messages"
+            : "openai-completions",
         apiKey: "SCIENCEEVOLVE_GATEWAY_API_KEY",
         authHeader: true,
         compat: piCompat(protocol),

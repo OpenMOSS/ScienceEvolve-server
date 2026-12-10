@@ -7,6 +7,7 @@ import {
   type AdapterSmokeProbeRunner,
   type AgentHarness,
   type AgentProtocol,
+  type GatewayProtocol,
   type GatewayProbeStageResult,
   type GatewayTestResult
 } from "./agent-runtime.js";
@@ -30,7 +31,7 @@ interface GatewaySourceDefinition {
   fallbackModelsVariable?: string;
   fallbackModels?: string[];
   protocolsVariable: string;
-  fallbackProtocols?: AgentProtocol[];
+  fallbackProtocols?: GatewayProtocol[];
 }
 
 const GATEWAY_SOURCES: readonly GatewaySourceDefinition[] = [
@@ -80,7 +81,7 @@ export interface RealGatewayAcceptancePlan {
   apiKey: string;
   apiKeyVariable: string;
   models: string[];
-  protocols: AgentProtocol[];
+  protocols: GatewayProtocol[];
   harnesses: AgentHarness[];
 }
 
@@ -91,7 +92,7 @@ export interface PublicRealGatewayAcceptancePlan {
   apiKeyVariable: string;
   credentialConfigured: boolean;
   models: string[];
-  protocols: AgentProtocol[];
+  protocols: GatewayProtocol[];
   harnesses: AgentHarness[];
   matrixCombinations: number;
   minimumMatrixRequests: number;
@@ -578,7 +579,7 @@ export async function runRealGatewayAcceptance(options: {
 
 async function runFaultSuite(options: {
   plan: RealGatewayAcceptancePlan;
-  protocol: AgentProtocol;
+  protocol: GatewayProtocol;
   model: string;
   root: string;
   fetchImpl: typeof globalThis.fetch;
@@ -772,7 +773,7 @@ async function runFaultSuite(options: {
 async function runSingleHarnessProbe(options: {
   root: string;
   plan: RealGatewayAcceptancePlan;
-  protocol: AgentProtocol;
+  protocol: GatewayProtocol;
   model: string;
   harness: AgentHarness;
   apiKey: string;
@@ -964,18 +965,18 @@ function harnessForNativeProtocol(
   return harness;
 }
 
-function parseProtocols(value: string | undefined): AgentProtocol[] {
+function parseProtocols(value: string | undefined): GatewayProtocol[] {
   const entries = parseList(value ?? "responses");
   if (
     entries.some(
-      (entry) => !AGENT_PROTOCOLS.includes(entry as AgentProtocol)
+      (entry) => !AGENT_PROTOCOLS.includes(entry as GatewayProtocol)
     )
   ) {
     throw new Error(
       "验收协议只能是 responses、chat-completions、anthropic-messages"
     );
   }
-  return entries as AgentProtocol[];
+  return entries as GatewayProtocol[];
 }
 
 function parseHarnesses(

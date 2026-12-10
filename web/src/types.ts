@@ -303,7 +303,7 @@ export type AgentProgressState =
 export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
 /** Harness identifiers are validated catalog strings, not a closed union. */
 export type AgentHarness = string;
-export type AgentProtocol = "responses" | "chat-completions" | "anthropic-messages";
+export type AgentProtocol = "responses" | "chat-completions" | "anthropic-messages" | "gemini";
 
 export const GATEWAY_REASONING_PARAMETER_PATHS = [
   "reasoning_effort",

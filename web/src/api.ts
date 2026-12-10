@@ -1249,7 +1249,7 @@ export async function getSkills(): Promise<SkillDefinition[]> {
 }
 
 function isAgentProtocol(value: unknown): value is AgentProtocol {
-  return value === "responses" || value === "chat-completions" || value === "anthropic-messages";
+  return value === "responses" || value === "chat-completions" || value === "anthropic-messages" || value === "gemini";
 }
 
 function isAgentHarness(value: unknown): value is AgentHarness {

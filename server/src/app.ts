@@ -76,7 +76,7 @@ import {
   toPublicHarnessDescriptor
 } from "./harness-runtime/registry.js";
 import type { PublicHarnessDescriptor } from "./harness-runtime/contracts.js";
-import { AGENT_PROTOCOLS } from "./agent-runtime.js";
+import { AGENT_PROTOCOLS, type GatewayProtocol } from "./agent-runtime.js";
 import { PROTOCOL_ROUTER_COMPATIBILITY_VERSION } from "./protocol-router.js";
 import { redactTrace, safeGitArtifactRelativePath, safeRelativePath } from "./utils.js";
 import type { ExecutionSummaryService } from "./execution-summary.js";
@@ -2316,8 +2316,8 @@ export function createApp(dependencies: AppDependencies) {
 function gatewayInputFromRequest(value: unknown, existingApiKey?: string): GatewayInput {
   if (!value || typeof value !== "object") throw new Error("Gateway payload must be an object");
   const body = value as Record<string, unknown>;
-  const protocol = typeof body.protocol === "string" && AGENT_PROTOCOLS.includes(body.protocol as AgentProtocol)
-    ? body.protocol as AgentProtocol
+  const protocol = typeof body.protocol === "string" && AGENT_PROTOCOLS.includes(body.protocol as GatewayProtocol)
+    ? body.protocol as GatewayProtocol
     : undefined;
   const input: GatewayInput = {
     name: typeof body.name === "string" ? body.name : "",
@@ -2330,7 +2330,7 @@ function gatewayInputFromRequest(value: unknown, existingApiKey?: string): Gatew
     modelReasoning: body.modelReasoning as GatewayInput["modelReasoning"],
     ...(typeof body.autoReasoning === "boolean" ? { autoReasoning: body.autoReasoning } : {}),
     defaultModel: typeof body.defaultModel === "string" ? body.defaultModel : "",
-    protocol: protocol as AgentProtocol
+    protocol: protocol as GatewayProtocol
   };
   return normalizeGatewayInput(input);
 }
@@ -2340,13 +2340,13 @@ function gatewayModelDiscoveryInputFromRequest(
 ): Pick<GatewayInput, "url" | "apiKey" | "protocol"> {
   if (!value || typeof value !== "object") throw new Error("Gateway payload must be an object");
   const body = value as Record<string, unknown>;
-  const protocol = typeof body.protocol === "string" && AGENT_PROTOCOLS.includes(body.protocol as AgentProtocol)
-    ? body.protocol as AgentProtocol
+  const protocol = typeof body.protocol === "string" && AGENT_PROTOCOLS.includes(body.protocol as GatewayProtocol)
+    ? body.protocol as GatewayProtocol
     : undefined;
   return {
     url: typeof body.url === "string" ? body.url : "",
     apiKey: typeof body.apiKey === "string" ? body.apiKey : "",
-    protocol: protocol as AgentProtocol
+    protocol: protocol as GatewayProtocol
   };
 }
 

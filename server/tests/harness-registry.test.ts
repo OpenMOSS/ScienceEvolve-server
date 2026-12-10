@@ -63,9 +63,9 @@ const adapter = (item: HarnessDescriptor): HarnessAdapter => ({
 });
 
 describe("HarnessRegistry", () => {
-  it("exposes the three built-in Harnesses and rejects Claude Code", () => {
+  it("exposes the built-in Harnesses and rejects Claude Code", () => {
     const registry = new HarnessRegistry();
-    expect(registry.list().map(item => item.id).sort()).toEqual(["codex", "dsh", "pi"]);
+    expect(registry.list().map(item => item.id).sort()).toEqual(["agy", "codex", "dsh", "pi"]);
     expect(() => registry.descriptor("claude-code")).toThrow(UnknownHarnessError);
   });
   it("requires exactly one default and rejects duplicate IDs", () => {

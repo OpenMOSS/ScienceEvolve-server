@@ -340,13 +340,13 @@ export function diagnosticEvent(
 
 export function normalizedUsage(
   value: unknown,
-  protocol: "responses" | "chat-completions" | "anthropic-messages"
+  protocol: "responses" | "chat-completions" | "anthropic-messages" | "gemini"
 ) {
   const usage = eventRecord(value);
   if (!usage) return undefined;
   const inputTokens = numberValue(usage.input_tokens ?? usage.inputTokens ?? usage.input) ?? 0;
   const cachedInputTokens = numberValue(
-    usage.cached_input_tokens ?? usage.cache_read_input_tokens ?? usage.cacheReadTokens ?? usage.cacheRead
+    usage.cached_input_tokens ?? usage.cache_read_input_tokens ?? usage.cacheReadTokens ?? usage.cachedReadTokens ?? usage.cacheRead
   ) ?? 0;
   const outputTokens = numberValue(usage.output_tokens ?? usage.outputTokens ?? usage.output) ?? 0;
   const totalTokens = numberValue(usage.total_tokens ?? usage.totalTokens) ?? inputTokens + outputTokens;

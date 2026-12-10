@@ -68,7 +68,7 @@ function nativeCommand(input: unknown): unknown {
   if (Array.isArray(input) && input.length === 3 && ["bash", "/bin/bash", "sh", "/bin/sh"].includes(String(input[0])) && ["-c", "-lc"].includes(String(input[1]))) return input[2];
   if (input && typeof input === "object" && !Array.isArray(input)) {
     const value = input as Record<string, unknown>;
-    return nativeCommand(value.command ?? value.cmd);
+    return nativeCommand(value.command ?? value.cmd ?? value.CommandLine ?? value.commandLine);
   }
   return input;
 }

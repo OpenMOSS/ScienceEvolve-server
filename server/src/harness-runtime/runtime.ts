@@ -122,6 +122,7 @@ import { stageInvocationSkills } from "./skill-staging.js";
 import { CodexAdapter } from "./adapters/codex-adapter.js";
 import { PiAdapter } from "./adapters/pi-adapter.js";
 import { DshAdapter } from "./adapters/dsh-adapter.js";
+import { AgyAdapter } from "./adapters/agy-adapter.js";
 import {
   agentEnvironment,
   natureFigureWorkspaceConfigPath,
@@ -417,7 +418,7 @@ function invocationAuthorityEnvironment(
   const sourceProtocol = "baseUrl" in route ? route.sourceProtocol : descriptor.nativeProtocol;
   const routedGateway = sourceGateway && "baseUrl" in route ? {
     ...sourceGateway,
-    url: sourceProtocol === "anthropic-messages"
+    url: sourceProtocol === "anthropic-messages" || sourceProtocol === "gemini"
       ? route.baseUrl.replace(/\/v1\/?$/, "")
       : route.baseUrl,
     apiKey: route.token,
@@ -451,6 +452,7 @@ function invocationAuthorityEnvironment(
   );
   const environment = buildInvocationEnvironment({ common, hostEnvironment });
   delete environment.HOME;
+  delete environment.USERPROFILE;
   delete environment.CODEX_HOME;
   delete environment.NATURE_FIGURE_CONFIG;
   delete environment.MPLBACKEND;
@@ -1489,6 +1491,7 @@ export class HarnessRuntimeFacade implements AgentRunner, AdapterSmokeProbeRunne
       new DshAdapter(adapterOptions),
       new PiAdapter(adapterOptions),
       new CodexAdapter(adapterOptions),
+      new AgyAdapter(adapterOptions),
       ...(options.additionalAdapters ?? [])
     ];
     this.registry = new HarnessRegistry(
@@ -3093,8 +3096,11 @@ export class HarnessRuntimeFacade implements AgentRunner, AdapterSmokeProbeRunne
         if (message === "Protocol proxy forwarded request" && forwardedTools.length < 12) {
           forwardedTools.push({
             count: typeof data?.toolCount === "number" ? data.toolCount : -1,
-            forcedSentinel: typeof data?.requiredToolName === "string" &&
-              (data.requiredToolName === "scienceevolve_read_smoke_sentinel" || data.requiredToolName.endsWith("__scienceevolve_read_smoke_sentinel"))
+            forcedSentinel: typeof data?.requiredToolName === "string" && (
+              data.requiredToolName === "scienceevolve_read_smoke_sentinel" ||
+              data.requiredToolName.endsWith("__scienceevolve_read_smoke_sentinel") ||
+              data.requiredToolName.endsWith("_scienceevolve_read_smoke_sentinel")
+            )
           });
         }
       }, signal);

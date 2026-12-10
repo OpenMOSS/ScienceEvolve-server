@@ -29,7 +29,8 @@ export type ResidentRecoveryStrategy = "native-session-resume" | "durable-rehydr
 export type BuiltinResidentProtocol =
   | "codex-app-server"
   | "pi-rpc"
-  | "dsh-sdk-json-rpc";
+  | "dsh-sdk-json-rpc"
+  | "agy-acp-json-rpc";
 /** Additional codecs are supplied by trusted Adapter code, never a workflow string. */
 export type ResidentProtocol = BuiltinResidentProtocol | (string & {});
 

@@ -466,7 +466,14 @@ export class ProjectStorage {
     if (store.source) {
       const source = { ...store.source, databasePath: path.resolve(store.source.databasePath) };
       const prior = this.readProjectStateSource();
-      if (prior && !isDeepStrictEqual(prior, source)) throw new Error("Formal state source cannot be silently redirected");
+      const sameDatabasePath = prior
+        ? process.platform === "win32"
+          ? prior.databasePath.toLowerCase() === source.databasePath.toLowerCase()
+          : prior.databasePath === source.databasePath
+        : true;
+      if (prior && (prior.protocol !== source.protocol || prior.kind !== source.kind || !sameDatabasePath)) {
+        throw new Error("Formal state source cannot be silently redirected");
+      }
       if (!prior) {
         mkdirSync(this.root, { recursive: true });
         await this.writeJsonDocument(path.join(this.root, "project-state-source.json"), source);

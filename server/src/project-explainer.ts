@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { AgentHarness, AgentProtocol, GatewayRecord, GatewayStore } from "./agent-runtime.js";
+import type { AgentHarness, GatewayProtocol, GatewayRecord, GatewayStore } from "./agent-runtime.js";
 import type { ProjectStorage } from "./storage.js";
 import { ExplainerAssistantStore, assistantInstructions, type AssistantHost, type ExplainerAssistantContext } from "./explainer-assistant.js";
 import { openExplainerAssistantMcp, EXPLAINER_READ_CONTEXT_TOOL } from "./explainer-assistant-mcp.js";
@@ -44,9 +44,9 @@ const EXPLAINER_REASONING_EFFORT = "high";
 export interface ProjectExplainerRuntimeConfig extends ProjectExplainerBaseConfig {
   harness: AgentHarness;
   gatewayId?: string;
-  nativeProtocol: AgentProtocol;
-  gatewayProtocol: AgentProtocol;
-  routeDirection?: `${AgentProtocol}->${AgentProtocol}`;
+  nativeProtocol: GatewayProtocol;
+  gatewayProtocol: GatewayProtocol;
+  routeDirection?: `${GatewayProtocol}->${GatewayProtocol}`;
 }
 
 export interface ProjectExplainerConfigInput {
@@ -94,7 +94,7 @@ interface PersistedExplainerSession {
   session: SessionRef;
   harness: AgentHarness;
   gatewayId?: string;
-  gatewayProtocol: AgentProtocol;
+  gatewayProtocol: GatewayProtocol;
   model: string;
   reasoningEffort: string;
   configRevision: number;
@@ -430,12 +430,15 @@ export class ProjectExplainerService implements ProjectExplainerPort, ProjectExp
     const harness = await this.defaultExplainerHarness();
     const descriptor = (await this.runtime.harnessCatalog()).find((entry) => entry.id === harness);
     if (!descriptor) throw new ProjectExplainerConfigurationError("默认 Project Explainer Harness 不可用");
+    const descriptorProtocol: GatewayProtocol = descriptor.nativeProtocol === "gemini"
+      ? "responses"
+      : descriptor.nativeProtocol;
     return this.validateRuntimeConfig({
       schemaVersion: 2,
       harness,
       ...(gateway ? { gatewayId: gateway.id } : {}),
-      nativeProtocol: descriptor.nativeProtocol,
-      gatewayProtocol: gateway?.protocol ?? descriptor.nativeProtocol,
+      nativeProtocol: descriptorProtocol,
+      gatewayProtocol: gateway?.protocol ?? descriptorProtocol,
       model: gateway?.defaultModel ?? this.defaultModel,
       reasoningEffort: this.defaultReasoningEffort,
       revision: 0,
@@ -457,7 +460,9 @@ export class ProjectExplainerService implements ProjectExplainerPort, ProjectExp
       schemaVersion: 2,
       harness: input.harness,
       ...(input.gatewayId ? { gatewayId: input.gatewayId } : {}),
-      nativeProtocol: descriptor?.nativeProtocol ?? current.nativeProtocol,
+      nativeProtocol: descriptor?.nativeProtocol && descriptor.nativeProtocol !== "gemini"
+        ? descriptor.nativeProtocol
+        : current.nativeProtocol,
       gatewayProtocol: gateway?.protocol ?? current.gatewayProtocol,
       model: input.model.trim(),
       reasoningEffort: input.reasoningEffort?.trim() || this.defaultReasoningEffort,
@@ -482,6 +487,9 @@ export class ProjectExplainerService implements ProjectExplainerPort, ProjectExp
       if (!descriptor.purposes.includes("explainer") || !descriptor.capabilities.readOnlyExplainer) {
         throw new Error(`${descriptor.label} 不支持只读 Project Explainer`);
       }
+      if (descriptor.nativeProtocol === "gemini") {
+        throw new Error(`${descriptor.label} 不支持只读 Project Explainer`);
+      }
       nativeProtocol = descriptor.nativeProtocol;
       this.runtime.assertExplainerAvailable(config.harness);
       if (!descriptor.available) validationError = descriptor.availabilityReason ?? `找不到 ${descriptor.label} Harness 可执行文件`;
@@ -496,7 +504,10 @@ export class ProjectExplainerService implements ProjectExplainerPort, ProjectExp
         if (!gateway) validationError = "Project Explainer 选择的全局网关不存在";
         else {
           gatewayProtocol = gateway.protocol;
-          if (descriptor) nativeProtocol = selectModelProtocol(descriptor, gatewayProtocol);
+          if (descriptor) {
+            const selected = selectModelProtocol(descriptor, gatewayProtocol);
+            if (selected !== "gemini") nativeProtocol = selected;
+          }
           try { await this.gatewayStore.assertAllowedNetworkTarget(gateway.url); }
           catch (error) { validationError = `所选网关网络目标校验失败：${error instanceof Error ? error.message : "域名解析失败"}`; }
           if (!validationError && !gateway.models.includes(config.model)) validationError = `所选网关未声明 model：${config.model}`;
@@ -518,7 +529,7 @@ export class ProjectExplainerService implements ProjectExplainerPort, ProjectExp
       validationWarning,
       routeMode,
       ...(routeMode === "proxy"
-        ? { routeDirection: `${nativeProtocol}->${gatewayProtocol}` as `${AgentProtocol}->${AgentProtocol}` }
+        ? { routeDirection: `${nativeProtocol}->${gatewayProtocol}` as `${GatewayProtocol}->${GatewayProtocol}` }
         : { routeDirection: undefined })
     };
   }
@@ -626,7 +637,9 @@ export class ProjectExplainerService implements ProjectExplainerPort, ProjectExp
         schemaVersion: 2,
         harness: value.harness,
         ...(typeof value.gatewayId === "string" ? { gatewayId: value.gatewayId } : {}),
-        nativeProtocol: descriptor?.nativeProtocol ?? "responses",
+        nativeProtocol: descriptor?.nativeProtocol && descriptor.nativeProtocol !== "gemini"
+          ? descriptor.nativeProtocol
+          : "responses",
         gatewayProtocol: "responses",
         model: value.model,
         reasoningEffort: value.reasoningEffort,

@@ -156,7 +156,9 @@ export function protocolLabel(protocol: AgentProtocol): string {
     ? "OpenAI Responses"
     : protocol === "chat-completions"
       ? "OpenAI Chat Completions"
-      : "Anthropic Messages";
+      : protocol === "gemini"
+        ? "Google Gemini"
+        : "Anthropic Messages";
 }
 
 export type HarnessPurpose = HarnessCatalogEntry["purposes"][number];

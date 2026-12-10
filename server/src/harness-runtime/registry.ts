@@ -39,7 +39,7 @@ const COMMON_CAPABILITIES = {
 } as const;
 
 const HARNESS_PURPOSES = new Set(["workflow", "explainer", "probe"]);
-const HARNESS_PROTOCOLS = new Set(["responses", "chat-completions", "anthropic-messages"]);
+const HARNESS_PROTOCOLS = new Set(["responses", "chat-completions", "anthropic-messages", "gemini"]);
 const REQUIRED_PERMISSIONS = new Set(["workspace", "compute", "yolo"]);
 const SAFE_ENV_KEY = /^[A-Z][A-Z0-9_]{0,127}$/;
 const WINDOWS_NPM_ENTRYPOINTS: Readonly<Record<string, readonly string[]>> = {
@@ -114,6 +114,25 @@ export const BUILTIN_HARNESS_DESCRIPTORS: readonly HarnessDescriptor[] = [
     capabilities: {
       ...COMMON_CAPABILITIES,
       assistantStreaming: "proxy-visible-output"
+    }
+  },
+  {
+    schemaVersion: 1,
+    id: "agy",
+    label: "Antigravity",
+    adapterVersion: "1",
+    nativeProtocol: "gemini",
+    purposes: ["workflow", "probe"],
+    executableEnv: "SCIENCEEVOLVE_AGY_BIN",
+    defaultCommand: "agy",
+    notes: "Google Antigravity ACP JSON-RPC adapter (Gateway-only)",
+    route: {
+      webSearchMcp: true,
+      requireMainControlTools: true
+    },
+    capabilities: {
+      ...COMMON_CAPABILITIES,
+      readOnlyExplainer: false
     }
   }
 ] as const;

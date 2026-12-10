@@ -1485,12 +1485,14 @@ class StableGatewayFrontdoor {
       response.end("method not allowed");
       return;
     }
+    const isGeminiEndpoint = this.#protocol === "gemini" &&
+      /^(?:\/v1)?\/v1(?:beta)?\/models\/[^/:]+:(?:generateContent|streamGenerateContent)$/.test(requestPath);
     const endpoint = this.#protocol === "responses"
       ? "responses"
       : this.#protocol === "chat-completions"
         ? "chat/completions"
         : "messages";
-    if (![`/${endpoint}`, `/v1/${endpoint}`].includes(requestPath)) {
+    if (!isGeminiEndpoint && ![`/${endpoint}`, `/v1/${endpoint}`].includes(requestPath)) {
       response.writeHead(404, { "content-type": "application/json", connection: "close" });
       response.end(JSON.stringify({ error: { message: "resident Gateway endpoint is unavailable" } }));
       return;
@@ -1513,9 +1515,11 @@ class StableGatewayFrontdoor {
     stripHopByHopHeaders(headers);
     delete headers.host;
     delete headers["x-api-key"];
+    delete headers["x-goog-api-key"];
     delete headers.authorization;
     headers.authorization = `Bearer ${current.token}`;
     if (this.#protocol === "anthropic-messages") headers["x-api-key"] = current.token;
+    if (this.#protocol === "gemini") headers["x-goog-api-key"] = current.token;
     const declaredHeader = request.headers["content-length"];
     const declaredLength = declaredHeader === undefined ? 0 : Number(declaredHeader);
     if (!Number.isSafeInteger(declaredLength) || declaredLength < 0 ||
@@ -2453,6 +2457,14 @@ function downstreamUrl(baseUrl: string, incoming: string): URL {
   assertLoopbackRoute(baseUrl);
   const base = new URL(baseUrl);
   const source = new URL(incoming, "http://resident.invalid");
+  if (/^(?:\/v1)?\/v1(?:beta)?\/models\//.test(source.pathname)) {
+    base.pathname = source.pathname.replace(/^\/v1(?=\/v1(?:beta)?\/models\/)/, "");
+    const params = new URLSearchParams(source.search);
+    params.delete("key");
+    const nextSearch = params.toString();
+    base.search = nextSearch ? `?${nextSearch}` : "";
+    return base;
+  }
   const basePath = base.pathname.replace(/\/+$/, "");
   const suffix = source.pathname === "/v1"
     ? ""
@@ -2469,12 +2481,27 @@ function authorizedGatewayRequest(
   protocol: string,
   token: string
 ): boolean {
+  let queryKey = "";
+  if (protocol === "gemini") {
+    try {
+      queryKey = new URL(request.url ?? "/", "http://resident.invalid").searchParams.get("key") ?? "";
+    } catch {
+      queryKey = "";
+    }
+  }
   const values = protocol === "anthropic-messages"
     ? [
         String(request.headers["x-api-key"] ?? ""),
         String(request.headers.authorization ?? "").replace(/^Bearer\s+/i, "")
       ]
-    : [String(request.headers.authorization ?? "").replace(/^Bearer\s+/i, "")];
+    : protocol === "gemini"
+      ? [
+          String(request.headers["x-goog-api-key"] ?? ""),
+          String(request.headers["x-api-key"] ?? ""),
+          String(request.headers.authorization ?? "").replace(/^Bearer\s+/i, ""),
+          queryKey
+        ]
+      : [String(request.headers.authorization ?? "").replace(/^Bearer\s+/i, "")];
   return values.some((value) => safeSecretEqual(token, value));
 }
 

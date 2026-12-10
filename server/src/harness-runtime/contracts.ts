@@ -17,7 +17,7 @@ import type { NativeInputHistoryEvidence, NativeInputHistoryRequest } from "./na
 /** Harness identifiers are catalog data, not a closed TypeScript union. */
 export type HarnessId = string;
 export type HarnessPurpose = "workflow" | "explainer" | "probe";
-export type HarnessProtocol = "responses" | "chat-completions" | "anthropic-messages";
+export type HarnessProtocol = "responses" | "chat-completions" | "anthropic-messages" | "gemini";
 
 export interface HarnessCapabilities {
   structuredEvents: boolean;
@@ -274,7 +274,7 @@ export interface HarnessEvent {
   /** Display body exceeded the canonical Assistant limit; full handoff remains durable. */
   messageTruncated?: boolean;
   tool?: HarnessToolEventData;
-  usage?: Omit<GatewayTokenUsage, "usageId">;
+  usage?: Omit<GatewayTokenUsage, "usageId" | "protocol"> & { protocol: HarnessProtocol };
   diagnostic?: {
     source: "proxy" | "cli" | "adapter";
     level: "info" | "warning" | "error";

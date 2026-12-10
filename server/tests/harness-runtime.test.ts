@@ -2580,7 +2580,7 @@ describe("HarnessRuntimeFacade", () => {
       "dsh",
       "pi",
       "codex",
-      "dsh",
+      "agy",
       "fixture-five"
     ]);
     expect(facade.nativeProtocol("fixture-five")).toBe("chat-completions");
