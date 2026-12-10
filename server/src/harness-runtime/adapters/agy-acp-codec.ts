@@ -79,7 +79,10 @@ export function toAcpMcpServers(rows: readonly AdapterMcpRow[]): AcpMcpServerEnt
     if (row.transport === "stdio") {
       const envEntries = Object.entries({
         ...(row.env ?? {}),
-        [NATIVE_PROCESS_SUPPORT_ENV]: "1"
+        [NATIVE_PROCESS_SUPPORT_ENV]: "1",
+        // Antigravity ACP injects top-level required `toolSummary` into every MCP tool schema
+        // without injecting it into `anyOf`/`oneOf` branches that enforce `additionalProperties: false`.
+        SCIENCEEVOLVE_MCP_ALLOW_TOOL_SUMMARY: "1"
       }).map(([name, value]) => ({ name, value }));
       return {
         name: row.name,

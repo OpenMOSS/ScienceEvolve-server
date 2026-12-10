@@ -1145,6 +1145,56 @@ function rpcToolError(
   });
 }
 
+function allowToolSummaryInUnionBranches(
+  schema: Record<string, unknown>,
+  insideUnion = false
+): Record<string, unknown> {
+  let changed = false;
+  let next: Record<string, unknown> = schema;
+  for (const key of ["anyOf", "oneOf"] as const) {
+    const branches = schema[key];
+    if (!Array.isArray(branches)) continue;
+    let branchChanged = false;
+    const mapped = branches.map((branch) => {
+      if (!branch || typeof branch !== "object" || Array.isArray(branch)) return branch;
+      const updated = allowToolSummaryInUnionBranches(branch as Record<string, unknown>, true);
+      if (updated !== branch) branchChanged = true;
+      return updated;
+    });
+    if (branchChanged) {
+      if (!changed) { next = { ...schema }; changed = true; }
+      next[key] = mapped;
+    }
+  }
+  if (
+    insideUnion &&
+    next.additionalProperties === false &&
+    next.properties &&
+    typeof next.properties === "object" &&
+    !Array.isArray(next.properties) &&
+    !("toolSummary" in next.properties)
+  ) {
+    if (!changed) { next = { ...next }; changed = true; }
+    next.properties = {
+      ...(next.properties as Record<string, unknown>),
+      toolSummary: { type: "string" }
+    };
+  }
+  return next;
+}
+
+export function adaptControlToolsForHost(
+  tools: readonly RuntimeMcpToolDefinition[],
+  env: NodeJS.ProcessEnv = process.env
+): RuntimeMcpToolDefinition[] {
+  if (env.SCIENCEEVOLVE_MCP_ALLOW_TOOL_SUMMARY !== "1") return [...tools];
+  return tools.map((tool) => {
+    if (!tool.inputSchema || typeof tool.inputSchema !== "object") return tool;
+    const adapted = allowToolSummaryInUnionBranches(tool.inputSchema);
+    return adapted === tool.inputSchema ? tool : { ...tool, inputSchema: adapted };
+  });
+}
+
 async function handle(request: JsonRpcRequest, context: CapabilityContext): Promise<void> {
   if (request.id === undefined || !request.method) return;
   if (request.method === "initialize") {
@@ -1152,7 +1202,7 @@ async function handle(request: JsonRpcRequest, context: CapabilityContext): Prom
     return;
   }
   if (request.method === "tools/list") {
-    rpcResult(request.id, { tools: toolsFor(context) });
+    rpcResult(request.id, { tools: adaptControlToolsForHost(toolsFor(context)) });
     return;
   }
   if (request.method !== "tools/call") {

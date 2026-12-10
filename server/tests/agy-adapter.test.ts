@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AgyAdapter, prepareAgyHome } from "../src/harness-runtime/adapters/agy-adapter.js";
-import { agyAcpCodec, assertNoPersonalAntigravityTier } from "../src/harness-runtime/adapters/agy-acp-codec.js";
+import { agyAcpCodec, assertNoPersonalAntigravityTier, toAcpMcpServers } from "../src/harness-runtime/adapters/agy-acp-codec.js";
 import { agyOfficialEventMapper } from "../src/harness-runtime/adapters/agy-event-mapper.js";
 import { readAgyNativeNotification } from "../src/harness-runtime/adapters/agy-native-input-history.js";
 import type { HarnessEvent, SessionRef } from "../src/harness-runtime/contracts.js";
@@ -12,6 +12,10 @@ import { OfficialEventBridge } from "../src/harness-runtime/official-event-bridg
 import { BUILTIN_HARNESS_DESCRIPTORS } from "../src/harness-runtime/registry.js";
 import { ResidentNativeDriver } from "../src/harness-runtime/resident-native-driver.js";
 import { HarnessRuntimeFacade } from "../src/harness-runtime/runtime.js";
+import { mainAssistanceTools } from "../src/main-assistance-mcp.js";
+import { adaptControlToolsForHost } from "../src/orchestration-control-mcp.js";
+import { searchTreeTools } from "../src/search-tree-mcp.js";
+import { workflowGateTools } from "../src/workflow-gate-mcp.js";
 import {
   WorkflowGateSession,
   type GateJournal,
@@ -991,5 +995,48 @@ describe("Antigravity (agy) Workflow v3 resident codec lifecycle", () => {
     expect(adapter.sessionToLegacyId(legacy!)).toBe("agy:11111111-2222-4333-8444-555555555555");
     expect(adapter.validateNativeSession("pending:abc")).toBe(false);
     expect(adapter.validateNativeSession("11111111-2222-4333-8444-555555555555")).toBe(true);
+  });
+
+  it("allows agy-injected toolSummary inside strict anyOf MCP schemas only when SCIENCEEVOLVE_MCP_ALLOW_TOOL_SUMMARY=1", () => {
+    const mcpServers = toAcpMcpServers([{
+      name: "openfars-resident-control",
+      namespace: "openfars-resident-control",
+      transport: "stdio",
+      command: process.execPath,
+      args: ["control.js"]
+    }]);
+    const stdioEntry = mcpServers[0]!;
+    expect("env" in stdioEntry && stdioEntry.env.some(
+      (entry) => entry.name === "SCIENCEEVOLVE_MCP_ALLOW_TOOL_SUMMARY" && entry.value === "1"
+    )).toBe(true);
+
+    const tools = [
+      ...mainAssistanceTools(),
+      ...workflowGateTools(),
+      ...searchTreeTools()
+    ];
+
+    // Default harnesses (codex/pi/dsh) must receive untouched schemas without toolSummary.
+    const unchanged = adaptControlToolsForHost(tools, {});
+    expect(JSON.stringify(unchanged)).not.toContain("toolSummary");
+
+    // Antigravity host flag allows toolSummary on strict union branches (including nested search_tree)
+    // while keeping additionalProperties: false intact.
+    const adapted = adaptControlToolsForHost(tools, { SCIENCEEVOLVE_MCP_ALLOW_TOOL_SUMMARY: "1" });
+    for (const tool of adapted) {
+      const schema = tool.inputSchema as Record<string, unknown>;
+      const collectLeafBranches = (node: Record<string, unknown>): Array<Record<string, unknown>> => {
+        if (Array.isArray(node.anyOf)) {
+          return node.anyOf.flatMap((branch) => collectLeafBranches(branch as Record<string, unknown>));
+        }
+        return [node];
+      };
+      const leaves = collectLeafBranches(schema);
+      expect(leaves.length).toBeGreaterThanOrEqual(2);
+      for (const leaf of leaves) {
+        expect(leaf.additionalProperties).toBe(false);
+        expect((leaf.properties as Record<string, unknown>)?.toolSummary).toEqual({ type: "string" });
+      }
+    }
   });
 });
