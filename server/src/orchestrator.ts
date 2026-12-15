@@ -3714,7 +3714,7 @@ export class Orchestrator {
     let commitStarted = false;
     let leaseReleased = false;
     const activityTracker = new InvocationActivityTracker(Date.now());
-    const agentWatchdogController = new AbortController();
+    let agentWatchdogController: AbortController | undefined;
     let agentWatchdogTask: Promise<void> | undefined;
     let agentWatchdogFailure: Error | undefined;
     let controlStagingPath: string | undefined;
@@ -3746,9 +3746,29 @@ export class Orchestrator {
       lease.release();
     };
     const stopAgentWatchdog = async () => {
-      agentWatchdogController.abort();
-      await agentWatchdogTask;
+      const activeController = agentWatchdogController;
+      const activeTask = agentWatchdogTask;
+      agentWatchdogController = undefined;
       agentWatchdogTask = undefined;
+      activeController?.abort();
+      await activeTask;
+    };
+    const startAgentWatchdog = () => {
+      const watchdogController = new AbortController();
+      agentWatchdogController = watchdogController;
+      activityTracker.beginModelWait();
+      agentWatchdogTask = this.monitorAgentActivity(
+        runtime,
+        agent,
+        invocationId,
+        activityTracker,
+        onTrace,
+        watchdogController.signal
+      ).catch((error) => {
+        if (watchdogController.signal.aborted) return;
+        agentWatchdogFailure = error as Error;
+        controller.abort();
+      });
     };
     const onTrace: TraceSink = (
       traceKind,
@@ -4061,7 +4081,7 @@ export class Orchestrator {
           return baseRunRequest.onWorkflowGateRequest(value, callId);
         } } : {}),
         ...(state.searchTree ? { searchTree: async (input: unknown) => {
-          if (state.activeInvocationId !== invocationId || state.currentAgent !== agent || state.status !== "running")
+          if (state.activeInvocationId !== invocationId || state.currentAgent !== agent || (state.status !== "running" && state.status !== "pausing"))
             throw new Error("Search tree invocation is no longer active");
           return new SearchTreeStore(state.id, projectPath, state.git?.enabled === true).request({ kind: "agent",
             agentId: agent, invocationId, executionId: agentExecution.executionId }, input);
@@ -4083,7 +4103,7 @@ export class Orchestrator {
             if (
               state.activeInvocationId !== invocationId ||
               state.currentAgent !== agent ||
-              state.status !== "running"
+              (state.status !== "running" && state.status !== "pausing")
             ) {
               throw new ControlProtocolError("control action is no longer valid for the active invocation");
             }
@@ -4122,7 +4142,7 @@ export class Orchestrator {
         onStaged: async envelope => {
           if (!serialWorkflow || envelope.action.tool !== "apply_workflow") return;
           await this.serializeProjectWrite(runtime, async () => {
-            if (state.activeInvocationId !== invocationId || state.currentAgent !== agent || state.status !== "running")
+            if (state.activeInvocationId !== invocationId || state.currentAgent !== agent || (state.status !== "running" && state.status !== "pausing"))
               throw new ControlProtocolError("Main workflow call no longer owns its original live invocation");
             const prior = await this.collaborationRuntime!.getSerialMainWorkflowAdjustment!(state, envelope.invocationId, envelope.callId);
             if (prior) return;
@@ -4359,18 +4379,27 @@ export class Orchestrator {
       };
       await this.collaborationRuntime?.decorateSerialWorkflowNotifications?.(state, baseRunRequest);
       const runTurn = async (request: AgentRunRequest): Promise<AgentRunResult> => {
-        const runnerPromise = Promise.resolve().then(async () => this.runner.run(request, onTrace, controller.signal));
-        // Keep the underlying promise observed even if a force-termination
-        // timeout wins the race; late runner rejection must never become an
-        // unhandled process-level error or commit stale control actions.
-        void runnerPromise.catch(() => undefined);
-        const result = await this.awaitRunnerResult(runtime, invocationId, runtimePath, runnerPromise);
-        // Native work has ended. Accepted callback persistence is server work
-        // and must not be charged to model liveness or trigger a repair turn.
-        await stopAgentWatchdog();
-        await drainControlActions?.();
-        return { ...result, controlActions: mergeControlActions(result.controlActions ?? [],
-          await readStagedControlActions(control.stagingPath)) };
+        // Gateway resolution, MCP startup, and request staging are host setup,
+        // not model silence. Start a fresh activity watchdog at each Runner turn
+        // boundary (including terminal-action repair turns) so neither host load
+        // nor an expired previous turn can disable liveness detection.
+        startAgentWatchdog();
+        try {
+          const runnerPromise = Promise.resolve().then(async () => this.runner.run(request, onTrace, controller.signal));
+          // Keep the underlying promise observed even if a force-termination
+          // timeout wins the race; late runner rejection must never become an
+          // unhandled process-level error or commit stale control actions.
+          void runnerPromise.catch(() => undefined);
+          const result = await this.awaitRunnerResult(runtime, invocationId, runtimePath, runnerPromise);
+          // Native work has ended. Accepted callback persistence is server work
+          // and must not be charged to model liveness or trigger a repair turn.
+          await stopAgentWatchdog();
+          await drainControlActions?.();
+          return { ...result, controlActions: mergeControlActions(result.controlActions ?? [],
+            await readStagedControlActions(control.stagingPath)) };
+        } finally {
+          await stopAgentWatchdog();
+        }
       };
       const ensureInvocationCanContinue = (): void => {
         if (projectMcpFailure) throw projectMcpFailure;
@@ -4390,23 +4419,6 @@ export class Orchestrator {
         }
       };
 
-      // Gateway resolution, MCP startup, and request staging are host setup,
-      // not model silence. Start the activity deadline only at the Runner
-      // boundary so a loaded host cannot consume an Agent's model window.
-      activityTracker.beginModelWait();
-      agentWatchdogTask = this.monitorAgentActivity(
-        runtime,
-        agent,
-        invocationId,
-        activityTracker,
-        onTrace,
-        agentWatchdogController.signal
-      ).catch((error) => {
-        if (agentWatchdogController.signal.aborted) return;
-        agentWatchdogFailure = error as Error;
-        controller.abort();
-      });
-
       ensureInvocationCanContinue();
       let result = await runTurn(baseRunRequest);
       // The native Harness turn has ended. Stop liveness accounting before
@@ -4425,7 +4437,8 @@ export class Orchestrator {
       if (
         kind === "worker" && workerCanChooseRoute(state, agent) &&
         state.agents[agent].decisionBy === "agent" &&
-        !terminalControlAction(receivedControlActions)
+        !terminalControlAction(receivedControlActions) &&
+        !isPauseRequested(state)
       ) {
         terminalRepairActive = true;
         state.routeRecovery = { agent, invocationId, status: "repairing" };
@@ -4454,6 +4467,9 @@ export class Orchestrator {
         }
       }
       if (kind === "main" && !terminalControlAction(receivedControlActions)) {
+        if (isPauseRequested(state)) {
+          throw new AgentInterruptedError("Paused before launching Main terminal-action repair");
+        }
         terminalRepairActive = true;
         if (!this.takeMainTerminalCorrection(state, invocationId)) {
           throw new MissingMainTerminalActionError("Original Main task exhausted its automatic terminal correction allowance; an explicit decision or concrete user guidance is required");
