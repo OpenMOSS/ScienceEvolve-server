@@ -4189,6 +4189,130 @@ describe("public Main orchestration state machine", () => {
     await orchestrator.shutdown();
   }, 10_000);
 
+  it("allows the active Main invocation to stage its terminal control action while pause is pending", async () => {
+    let control!: ControlActionService;
+    let stagedOk = false;
+    let enteredTurn!: () => void;
+    const turnStarted = new Promise<void>((resolve) => {
+      enteredTurn = resolve;
+    });
+    let releaseTurn!: () => void;
+    const allowFinish = new Promise<void>((resolve) => {
+      releaseTurn = resolve;
+    });
+    const { orchestrator, runner } = await harness(async (request) => {
+      enteredTurn();
+      await allowFinish;
+      await control.stage(request.control!.capability, "finish-task-while-pausing", {
+        tool: "finish_task",
+        summary: "Finished cleanly while pause was pending"
+      });
+      stagedOk = true;
+      return { handoff: "All work complete.", threadId: "thread_pause_complete" };
+    }, {
+      controlBridgeFactory: async (authority, directory) => {
+        control = authority;
+        return startControlActionBridge(authority, directory);
+      }
+    });
+    try {
+      const project = await orchestrator.createProject(projectInput(mainOnlyOrchestration()));
+      await turnStarted;
+      const pausing = await orchestrator.pause(project.id);
+      expect(pausing.status).toBe("pausing");
+      releaseTurn();
+      await orchestrator.waitForIdle(project.id);
+      expect(stagedOk).toBe(true);
+      expect(runner.calls).toHaveLength(1);
+      const storage = (orchestrator as unknown as { storage: ProjectStorage }).storage;
+      const events = await storage.readEvents(project.id);
+      expect(events.some((event) => event.type === "control.action.rejected")).toBe(false);
+      expect(events.some((event) =>
+        event.type === "control.action.committed" && event.data?.tool === "finish_task"
+      )).toBe(true);
+      expect((await orchestrator.getProject(project.id))?.status).toBe("paused");
+    } finally {
+      await orchestrator.shutdown();
+    }
+  }, 10_000);
+
+  it("pauses cleanly instead of launching Main terminal-action repair when pause is requested", async () => {
+    let enteredTurn!: () => void;
+    const turnStarted = new Promise<void>((resolve) => {
+      enteredTurn = resolve;
+    });
+    let releaseTurn!: () => void;
+    const allowReturn = new Promise<void>((resolve) => {
+      releaseTurn = resolve;
+    });
+    const { orchestrator, runner } = await harness(async (request, index) => {
+      if (index === 0) {
+        await publishDurableSession(request, "thread_pause_skip_repair");
+        enteredTurn();
+        await allowReturn;
+        return { handoff: "Returning without terminal action while pausing.", threadId: "thread_pause_skip_repair" };
+      }
+      throw new Error("Unexpected terminal-action repair turn while pausing");
+    });
+    try {
+      const project = await orchestrator.createProject(projectInput(mainOnlyOrchestration()));
+      await turnStarted;
+      const pausing = await orchestrator.pause(project.id);
+      expect(pausing.status).toBe("pausing");
+      releaseTurn();
+      await orchestrator.waitForIdle(project.id);
+      expect(runner.calls).toHaveLength(1);
+      expect((await orchestrator.getProject(project.id))).toMatchObject({
+        status: "paused",
+        phase: "paused",
+        queuedAgent: "main"
+      });
+    } finally {
+      await orchestrator.shutdown();
+    }
+  }, 10_000);
+
+  it("restarts the activity watchdog for Main's terminal-action repair turn so a silent repair times out", async () => {
+    let repairAborted = false;
+    const { orchestrator, runner } = await harness(async (request, index, signal) => {
+      if (index === 0) {
+        await publishDurableSession(request, "thread_repair_watchdog");
+        return { handoff: "Finished work without emitting terminal action.", threadId: "thread_repair_watchdog" };
+      }
+      if (index === 1) {
+        return await new Promise<AgentRunResult>((_, reject) => {
+          const onAbort = () => {
+            repairAborted = true;
+            reject(new AgentInterruptedError("Aborted by activity watchdog"));
+          };
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+          signal.addEventListener("abort", onAbort, { once: true });
+          setTimeout(() => {
+            signal.removeEventListener("abort", onAbort);
+            reject(new Error("Repair turn hung without watchdog abort"));
+          }, 1_500);
+        });
+      }
+      return mainResult(request, decision("finish", "Recovered after repair watchdog timeout"), "thread_repair_watchdog");
+    }, { agentActivityIdleWindowMs: 80 });
+    try {
+      const project = await orchestrator.createProject(projectInput(mainOnlyOrchestration()));
+      await orchestrator.waitForIdle(project.id);
+      expect(runner.calls.length).toBeGreaterThanOrEqual(3);
+      expect(repairAborted).toBe(true);
+      const storage = (orchestrator as unknown as { storage: ProjectStorage }).storage;
+      const events = await storage.readEvents(project.id);
+      const failure = events.find((event) => event.type === "invocation.failed");
+      expect(failure?.data).toMatchObject({ errorCode: "INVOCATION_TIMED_OUT" });
+      expect((await orchestrator.getProject(project.id))?.status).toBe("completed");
+    } finally {
+      await orchestrator.shutdown();
+    }
+  }, 10_000);
+
   it("redacts gateway credentials from persisted invocation failures and public events", async () => {
     const leakedApiKey = "sk-testcredential123456789";
     const leakedBearer = "bearer-token-that-must-not-persist";
