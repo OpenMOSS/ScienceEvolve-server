@@ -14615,6 +14615,123 @@ describe("CollaborationRuntimeCoordinator", () => {
     expect(state.collaboration?.frozen).toBe(true);
     await coordinator.shutdown();
   });
+
+  it.each([false, true])(
+    "keeps main-route controlScope aligned with mainRouteControlAuthorityFactory when source is not main (allowMainReconfiguration=%s)",
+    async (allowReconfig) => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), "openfars-main-route-scope-parity-"));
+      temporaryRoots.push(root);
+      const storage = new ProjectStorage(root, new EventHub());
+      await storage.initialize();
+      const state = projectState(
+        allowReconfig
+          ? "prj_43434343434343434343434343434341"
+          : "prj_43434343434343434343434343434342"
+      );
+      state.agents.idea.decisionBy = "main";
+      state.git = { enabled: false, status: "disabled" };
+      state.status = "queued";
+      state.phase = "collaboration:ready";
+      state.orchestration = {
+        ...state.orchestration,
+        agents: state.orchestration.agents.filter((agent) => ["main", "idea"].includes(agent.name)),
+        collaborations: [],
+        allowMainReconfiguration: allowReconfig,
+        input: { source: "input", target: "idea" },
+        routes: {
+          idea: [
+            { target: "main", kind: "weak" },
+            { target: "finish", kind: "weak" }
+          ],
+          main: [{ target: "idea", kind: "weak" }]
+        },
+        decisionPlans: {
+          idea: "Route to finish once verified.",
+          main: "Route to idea or finish."
+        },
+        termination: {
+          agent: "idea",
+          automatic: false,
+          decisionBy: "main",
+          condition: "Idea verified."
+        }
+      };
+      state.agents = { main: state.agents.main, idea: state.agents.idea };
+      state.runCounts = { main: 0, idea: 0 };
+      state.tokenUsage.byAgent = {
+        main: state.tokenUsage.byAgent.main!,
+        idea: state.tokenUsage.byAgent.idea!
+      };
+      await storage.createProject(state);
+      let decideCalls = 0;
+      const coordinator = new CollaborationRuntimeCoordinator({
+        storage,
+        serviceId: "main-route-scope-parity-test",
+        hostId: "host-test",
+        residentLauncher: {
+          async open(input) {
+            expect(input.request.agent).toBe("idea");
+            return {
+              async submit(turn) {
+                const authority = await input.controlAuthorityFactory!({ request: input.request, turn });
+                const envelope: ControlActionEnvelope = {
+                  projectId: state.id,
+                  agent: "idea",
+                  invocationId: turn.invocationId,
+                  callId: `finish-${turn.invocationId}`,
+                  stateVersion: authority.control.stateVersion,
+                  capabilityHash: authority.control.capabilityHash,
+                  receivedAt: new Date().toISOString(),
+                  action: { tool: "finish_task", summary: "idea completed" }
+                };
+                await authority.revalidate(envelope, []);
+                return { handoff: "idea completed", controlActions: [envelope] };
+              },
+              async pause() {},
+              async resume() {},
+              async close() {}
+            };
+          },
+          async decideRoute(input) {
+            decideCalls += 1;
+            expect(input.sourceAgentId).toBe("idea");
+            expect(input.open.controlScope?.role).toBe("main-route");
+            const authority = await input.open.controlAuthorityFactory!({
+              request: input.open.request,
+              turn: input.turn
+            });
+            expect(input.open.controlScope?.allowWorkflowReconfiguration).toBe(allowReconfig);
+            expect(authority.control.allowWorkflowReconfiguration).toBe(allowReconfig);
+            return agentFixtureMainDecision(input, {
+              targetNodeId: "finish",
+              decisionRequestId: `main-route-scope-parity-${allowReconfig}`,
+              output: "Main verified result."
+            });
+          }
+        }
+      });
+      liveCoordinators.push(coordinator);
+      await coordinator.initialize();
+      try {
+        await coordinator.createProject(state, { enabled: false });
+        await waitFor(() => state.status === "completed", 15_000).catch((error) => {
+          throw new Error(
+            `Scope parity test did not complete (decideCalls=${decideCalls}): ${JSON.stringify({
+              status: state.status,
+              phase: state.phase,
+              lastError: state.lastError,
+              failures: state.failureAttempts?.map((entry) => entry.redactedMessage)
+            })}`,
+            { cause: error }
+          );
+        });
+        expect(decideCalls).toBe(1);
+      } finally {
+        await coordinator.shutdown();
+      }
+    },
+    25_000
+  );
 });
 
 function initializationFake(
