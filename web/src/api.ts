@@ -439,6 +439,7 @@ function orchestrationPayload(value: AgentOrchestrationTemplate): ServerOrchestr
     ...(value.schemaVersion === 3 && value.scopedWorkflow
       ? { scopedWorkflow: structuredClone(value.scopedWorkflow) }
       : {}),
+    ...(value.gates ? { gates: structuredClone(value.gates) } : {}),
     agentTemplates: value.agentTemplates?.map((definition) => ({ ...definition })),
     input: { ...value.input },
     routes: Object.fromEntries(
@@ -2392,7 +2393,8 @@ export async function getDisplayedFile(
     kind: "text",
     agent: item.agent,
     origin: "workspace",
-    commitSha: item.commitSha
+    commitSha: item.commitSha,
+    sha256: item.sha256
   });
 }
 
@@ -2431,7 +2433,10 @@ function getArtifactResourceUrl(
   const [project, kind, id, revision] = [projectId, artifact.workspaceId ? "workspace" : "agent", source, artifact.commitSha ?? "live"].map(encodeURIComponent);
   const file = artifact.path.split("/").map(encodeURIComponent).join("/");
   const params = new URLSearchParams();
-  if (!artifact.workspaceId && artifact.id) params.set("artifactId", artifact.id);
+  if (!artifact.workspaceId && artifact.id) {
+    params.set("artifactId", artifact.id);
+    if (!artifact.commitSha && artifact.sha256) params.set("sha256", artifact.sha256);
+  }
   if (download) params.set("download", "1");
   return `${API_BASE}/api/projects/${project}/artifacts/${preview ? "preview" : "content"}/${kind}/${id}/${revision}/${file}${params.size ? `?${params}` : ""}`;
 }

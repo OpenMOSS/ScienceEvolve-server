@@ -94,6 +94,7 @@ export function serializeInvocationControlContext(
     allowAgentOrchestrationReconfiguration:
       control.allowAgentOrchestrationReconfiguration === true,
     allowWorkflowReconfiguration: control.allowWorkflowReconfiguration === true,
+    ...(control.allowArtifactPublication === false ? { allowArtifactPublication: false } : {}),
     allowAgentGitActions: control.allowAgentGitActions === true,
     ...(control.terminalPushObservation ? { terminalPushObservation: control.terminalPushObservation } : {}),
     ...(control.terminalPushCoordination ? { terminalPushCoordination: control.terminalPushCoordination } : {}),

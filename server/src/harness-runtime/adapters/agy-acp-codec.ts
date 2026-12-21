@@ -222,7 +222,7 @@ function isBenignAcpFrame(
 export function agyResidentObservation(
   frame: Readonly<Record<string, unknown>>
 ): ResidentProtocolObservation | undefined {
-  if (frame.method === "scion/acp.turn_completed") {
+  if (frame.method === "scienceevolve/acp.turn_completed") {
     const params = maybeRecord(frame.params);
     const usage = acpKnownUsage(params?.usage);
     return {
@@ -561,7 +561,7 @@ export function agyAcpCodec(options: AgyAcpCodecOptions): ResidentProtocolCodec 
       const handoff = (currentSegment.trim() ? currentSegment : lastNonEmptySegment).trim();
       turnComplete = true;
       await connection.notify({
-        method: "scion/acp.turn_completed",
+        method: "scienceevolve/acp.turn_completed",
         params: {
           sessionId: activeSessionId,
           stopReason,

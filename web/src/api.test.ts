@@ -30,6 +30,8 @@ import {
   cancelProjectExplainer,
   checkArtifactView,
   createProject,
+  createAgentConfigPreset,
+  updateAgentConfigPreset,
   uploadProjectInputFile,
   removeProjectInputFile,
   openProjectInputDirectory,
@@ -46,6 +48,7 @@ import {
   getArtifact,
   getArtifactDirectory,
   getArtifactDownloadUrl,
+  getArtifactHtmlPreviewUrl,
   getArtifactPage,
   getArtifactSummary,
   getDisplayedFile,
@@ -94,6 +97,7 @@ import {
 import {
   DEFAULT_AGENT_ORCHESTRATION,
   DEFAULT_AGENTS,
+  agentOrchestrationError,
   normalizeAgentOrchestration,
   normalizeAgents
 } from "./lib";
@@ -106,6 +110,86 @@ function jsonResponse(value: unknown, status = 200): Response {
     headers: { "content-type": "application/json" }
   });
 }
+
+function workflowWithGates(version: 2 | 3) {
+  const workflow = structuredClone(DEFAULT_AGENT_ORCHESTRATION);
+  workflow.schemaVersion = version;
+  workflow.gates = [{
+    id: "quality", name: "质量检查", decisionAgentId: "review",
+    verifier: { kind: "code", interpreter: "python3", output: "json",
+      code: 'import json\nprint(json.dumps({"metrics": [{"score": 0.9}]}))\n' },
+    rules: [
+      { target: "review", all: [{ path: ["metrics", 0, "score"], operator: "gte", value: 0.8 }] },
+      { target: "writing", all: [{ path: ["metrics", 0, "score"], operator: "lt", value: 0.8 }] }
+    ]
+  }];
+  workflow.routes.execution = [{ target: "quality", kind: "strong" }];
+  workflow.routes.quality = [{ target: "review", kind: "weak" }, { target: "writing", kind: "weak" }];
+  if (version === 2) {
+    delete workflow.scopedWorkflow;
+  } else {
+    addScopedGroup(workflow, { id: "research", displayName: "证据组", leaderAgentId: "main", memberAgentIds: ["idea", "execution"] });
+    workflow.routes.idea = [{ target: "research", kind: "strong" }];
+    workflow.routes.research = [{ target: "execution", kind: "strong" }];
+    workflow.gates.push({ id: "evidence", name: "核实证据", groupId: "research",
+      verifier: { kind: "agent", agentId: "execution", instructions: "逐条核对引用。\n标明缺失的原始证据。" } });
+    const scope = workflow.scopedWorkflow!.groups[0]!.workflow;
+    scope.nodes.push({ kind: "gate", nodeId: "evidence", gateId: "evidence" });
+    scope.routes[scope.nodes[0]!.nodeId] = [{ target: "evidence", kind: "strong" }];
+    scope.routes.evidence = [{ target: "finish", kind: "strong" }];
+  }
+  const normalized = normalizeAgentOrchestration(workflow);
+  expect(normalized.gates).toEqual(workflow.gates);
+  expect(agentOrchestrationError(normalized)).toBeUndefined();
+  return normalized;
+}
+
+describe("Workflow Gate request payloads", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([2, 3] as const)("preserves v%i Gate definitions and their routes across project, draft, preset and recommendation APIs", async version => {
+    const orchestration = workflowWithGates(version);
+    const expected = structuredClone(orchestration);
+    const draft = { title: "证据核验", requirement: "检查评分与引用", agents: DEFAULT_AGENTS, orchestration };
+    const config = { name: draft.title, agents: draft.agents, orchestration };
+    const stamp = { schemaVersion: 2, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z" };
+    const task = { ...stamp, ...draft, id: `task_${"a".repeat(32)}`, kind: "scienceevolve-saved-research-task" };
+    const preset = { ...stamp, ...config, id: `cfg_${"b".repeat(32)}`, kind: "scienceevolve-agent-config-preset", builtin: false };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ project: { ...draft, id: "prj_gate", status: "queued" } }))
+      .mockResolvedValueOnce(jsonResponse({ task }))
+      .mockResolvedValueOnce(jsonResponse({ task }))
+      .mockResolvedValueOnce(jsonResponse({ draft, revision: 2 }))
+      .mockResolvedValueOnce(jsonResponse({ preset }))
+      .mockResolvedValueOnce(jsonResponse({ preset }))
+      .mockResolvedValueOnce(jsonResponse({ recommendation: config, warnings: [] }))
+      .mockResolvedValueOnce(jsonResponse({ selection: { skills: [], autoSkills: [], mcpServers: [], experimentMcp: false }, reasons: [], warnings: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createProject(draft);
+    await createSavedResearchTask(draft);
+    await updateSavedResearchTask(task.id, draft);
+    await syncExplainerConversation(`exp_${"c".repeat(32)}`, { expectedRevision: 1, draft });
+    await createAgentConfigPreset(config);
+    await updateAgentConfigPreset(preset.id, config);
+    await recommendProjectConfig(draft);
+    await recommendAgentTools({ ...draft, targetAgent: "idea", contextFingerprint: "context",
+      configurationFingerprint: "d".repeat(64), catalogFingerprint: "e".repeat(64) });
+
+    expect(fetchMock).toHaveBeenCalledTimes(8);
+    for (const [url, init] of fetchMock.mock.calls) {
+      const body = JSON.parse(init.body);
+      const sent = url.endsWith("/context") ? body.draft.orchestration : body.orchestration;
+      const endpoint = `${init.method} ${url}`;
+      expect.soft(sent.schemaVersion, endpoint).toBe(version);
+      expect.soft(sent.gates, endpoint).toEqual(expected.gates);
+      expect.soft(sent.routes.execution, endpoint).toEqual(expected.routes.execution);
+      expect.soft(sent.routes.quality, endpoint).toEqual(expected.routes.quality);
+      expect.soft(sent.scopedWorkflow, endpoint).toEqual(expected.scopedWorkflow);
+      expect.soft(agentOrchestrationError(sent), endpoint).toBeUndefined();
+    }
+  });
+});
 
 describe("frontend API contract", () => {
   beforeEach(() => {
@@ -1259,6 +1343,20 @@ describe("frontend API contract", () => {
         headers: { Accept: "text/plain, application/json" }
       })
     );
+  });
+
+  it("binds Git-off selected content, previews and downloads to the publication digest", async () => {
+    const sha256 = "a".repeat(64);
+    const selected = { agent: "main", path: "report.html", title: "Report", artifactId: "first", sha256 };
+    const artifact = { id: selected.artifactId, name: selected.title, agent: selected.agent, path: selected.path, kind: "text" as const, sha256 };
+    const fetchMock = vi.fn().mockResolvedValue(new Response("accepted"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(getDisplayedFile("p", selected)).resolves.toMatchObject({ content: "accepted", sha256 });
+    const root = "./api/projects/p/artifacts/";
+    const tail = "agent/main/live/report.html?artifactId=first&sha256=" + sha256;
+    expect(fetchMock).toHaveBeenCalledWith(root + "content/" + tail, expect.anything());
+    expect(getArtifactHtmlPreviewUrl("p", artifact)).toBe(root + "preview/" + tail);
+    expect(getArtifactDownloadUrl("p", artifact)).toBe(root + "content/" + tail + "&download=1");
   });
 
   it("checks a published media response without downloading its body and preserves a conflict", async () => {

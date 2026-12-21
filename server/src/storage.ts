@@ -2490,7 +2490,8 @@ ${rolePrompts ? `## Role prompts\n\n${rolePrompts}\n` : ""}
       publications.set(canonicalPath, artifact);
     }
     return files.map((file): ArtifactListItem => ({
-      id: `workspace:${file.path}`,
+      id: publications.get(file.path)?.id ?? `workspace:${file.path}`,
+      ...(publications.get(file.path)?.sha256 ? { sha256: publications.get(file.path)!.sha256 } : {}),
       path: file.path,
       mediaType: mediaTypeFor(file.path),
       producer: publications.get(file.path)?.agent ?? "shared",

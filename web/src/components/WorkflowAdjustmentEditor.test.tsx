@@ -91,7 +91,7 @@ describe("runtime workflow adjustment window using the existing complete canvas"
     vi.mocked(searchTreeRequest).mockResolvedValue({ revision: "a".repeat(40), root: { id: "root", kind: "root", name: "Initial", inputs: [] },
       nodes: [{ id: "live-direction", kind: "direction", name: "Persisted direction", parentId: "root" }] });
     await userEvent.click(screen.getByRole("button", { name: "查看项目搜索树" }));
-    expect(await screen.findByRole("button", { name: "方向：Persisted direction" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "节点：Persisted direction" })).toBeInTheDocument();
     expect(searchTreeRequest).toHaveBeenCalledWith(f.project.id, { operation: "overview" });
     fireEvent.keyDown(screen.getByRole("dialog", { name: "项目搜索树" }), { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "项目搜索树" })).toBeNull();

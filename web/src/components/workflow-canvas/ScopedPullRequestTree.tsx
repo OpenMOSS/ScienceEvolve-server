@@ -46,7 +46,12 @@ export function ScopedPullRequestTree({ project }: { project: Project }) {
     return <li key={run.id}>
       <span className="scoped-pr-node"><GitBranch size={13} /><strong>{name}</strong><code>{run.groupBranch || "等待创建集成分支"}</code><em>{run.status}</em></span>
       <dl><div><dt>GroupRun</dt><dd>{run.id}</dd></div><div><dt>base</dt><dd>{run.baseCommit || "等待观测"}</dd></div><div><dt>target</dt><dd>{run.integrationTarget || "等待观测"}</dd></div><div><dt>revision</dt><dd>{run.workflowRevision}</dd></div></dl>
-      {issues.map((issue) => <p key={issue.id} className="scoped-pr-issue" role="status">等待组内协调（{issue.kind === "final" ? "最终交付" : issue.kind === "route" ? "后继选择" : "规划"}）：{issue.reason}</p>)}
+      {issues.map((issue) => <p key={issue.id} className="scoped-pr-issue" role="status">
+        {issue.kind === "gate-review" ? <>{issue.reason}
+          {issue.retryAt && Number.isFinite(Date.parse(issue.retryAt)) &&
+            <small>预计 <time dateTime={issue.retryAt}>{new Date(issue.retryAt).toLocaleString("zh-CN")}</time> 重试</small>}</> :
+          <>等待组内协调（{issue.kind === "final" ? "最终交付" : issue.kind === "route" ? "后继选择" : "规划"}）：{issue.reason}</>}
+      </p>)}
       {(memberExecutions.length > 0 || children.length > 0) && <ol>{memberExecutions.map(scopedDelivery)}{children.map((child) => groupNode(child, nextPath))}</ol>}
       <div className="scoped-pr-final">
         <strong>最终 PR → {run.integrationTarget || "目标分支"}</strong><PullLink pull={finalPull} />

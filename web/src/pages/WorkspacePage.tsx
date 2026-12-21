@@ -227,6 +227,7 @@ function artifactKey(artifact: Artifact): string {
     artifact.workspaceId ?? null,
     artifact.id ?? null,
     artifact.commitSha ?? null,
+    artifact.sha256 ?? null,
     artifact.agent ?? "system",
     artifact.origin ?? "workspace",
     artifact.path
@@ -338,7 +339,8 @@ function displayItemArtifact(item: DisplayItem): Artifact {
     kind: "text" as const,
     agent: item.agent,
     origin: "workspace" as const,
-    commitSha: item.commitSha
+    commitSha: item.commitSha,
+    sha256: item.sha256
   };
   const previewKind = artifactPreviewKind(artifact);
   return {
@@ -2207,7 +2209,7 @@ export function FinalResultsView({
   const [loading, setLoading] = useState(false);
   const [fileError, setFileError] = useState<Error>();
   const publishedInWorkspace = !project.git?.enabled && !!selectedItem && !selectedItem.commitSha &&
-    !!project.artifacts?.some(file => file.agent === selectedItem.agent && file.path === selectedItem.path);
+    (!!selectedItem.sha256 || !!project.artifacts?.some(file => file.agent === selectedItem.agent && file.path === selectedItem.path));
   const [readingExpanded, setReadingExpanded] = useState(false);
   const readerRef = useRef<HTMLDivElement>(null);
   const readingSourceRef = useRef<string>();
@@ -2337,7 +2339,7 @@ export function FinalResultsView({
 
   useEffect(() => {
     setSelectedItem(current => items.find(item => item.agent === current?.agent && item.path === current.path &&
-      item.artifactId === current.artifactId && item.commitSha === current.commitSha) ?? items[0]);
+      item.artifactId === current.artifactId && item.commitSha === current.commitSha && item.sha256 === current.sha256) ?? items[0]);
   }, [
     projectId,
     resultItemsKey
@@ -3808,7 +3810,7 @@ export function WorkspacePage({
           </div>}
         </aside>
 
-      {project.searchTree && <SearchTreePanel projectId={project.id} />}
+      {project.searchTree && <SearchTreePanel projectId={project.id} agents={Object.keys(project.agents ?? {})} />}
       {Boolean(project.orchestration.gates?.length) && <WorkflowGateRuns runs={project.workflowGates ?? []} />}
 
       {mainDecisionRequired && (

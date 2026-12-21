@@ -7,11 +7,17 @@ import type { CanvasPoint, CanvasViewport } from "./workflow-canvas/core/canvas-
 
 export interface SearchTreeSummaryNode {
   id: string;
-  kind: "root" | "direction" | "candidate";
+  kind: "root" | "node";
+  status?: "not_started" | "running" | "succeeded" | "failed" | "unknown";
+  owner?: string;
+  assignedTo?: string;
+  prunedBy?: string;
+  required?: boolean;
+  origin?: "suggested" | "user";
   parentId?: string;
   name: string;
 }
-export const treeKindLabels = { root: "根", direction: "方向", candidate: "候选" };
+const progress = { not_started: "待探索", running: "探索中", succeeded: "已完成", failed: "失败", unknown: "待核实" };
 const NODE_WIDTH = 232, NODE_HEIGHT = 104;
 
 /** Exclude the selected node and all descendants when choosing a new parent. */
@@ -173,7 +179,7 @@ export function SearchTreeCanvas({ root, nodes, selectedId, onSelect }: {
   function zoom(next: number) { setViewport(current => zoomCanvasViewportAt(current, { x: size.width / 2, y: size.height / 2 }, next)); }
   return <section className="search-tree-canvas" aria-label="搜索树画布">
     <div className="search-tree-canvas-toolbar">
-      <div className="search-tree-legend"><span className="root">起点</span><span className="direction">方向</span><span className="candidate">候选</span></div>
+      <div className="search-tree-legend"><span className="root">起点</span><span className="node">节点</span><span className="active">探索中</span><span className="pruned">已剪枝</span></div>
       <div className="search-tree-zoom">
         <button type="button" aria-label="整理搜索树布局" title="整理布局" onClick={() => fit(true)}><LayoutGrid size={15} /></button>
         <i aria-hidden="true" />
@@ -203,13 +209,20 @@ export function SearchTreeCanvas({ root, nodes, selectedId, onSelect }: {
         })}
       </svg>
       {[...display.values()].map(({ node, x, y, count }) => {
-        const Icon = node.kind === "root" ? Sprout : node.kind === "direction" ? GitBranch : FlaskConical;
-        return <div key={node.id} data-tree-node-id={node.id} className={`search-tree-node ${node.kind}${selectedId === node.id ? " is-selected" : ""}`} style={{ left: x, top: y, width: NODE_WIDTH, height: NODE_HEIGHT }}>
+        const isRoot = node.kind === "root";
+        const Icon = isRoot ? Sprout : node.owner || node.status === "running" ? FlaskConical : GitBranch;
+        const stage = node.prunedBy ? "pruned" : node.status ?? "not_started";
+        const label = isRoot ? "研究起点" : node.origin ? (node.origin === "suggested" ? "建议节点" : "用户指定")
+          : progress[node.status ?? "not_started"];
+        const detail = [node.required && "必做", node.prunedBy && "已剪枝",
+          node.owner ? "认领 " + node.owner : node.assignedTo ? "待认领 " + node.assignedTo : undefined].filter(Boolean).join(" · ");
+        return <div key={node.id} data-tree-node-id={node.id} className={`search-tree-node ${isRoot ? "root" : "node " + stage}${selectedId === node.id ? " is-selected" : ""}`} style={{ left: x, top: y, width: NODE_WIDTH, height: NODE_HEIGHT }}>
           {node.kind !== "root" && <span className="search-tree-port" aria-hidden="true" />}
-          <button type="button" className="search-tree-node-select" aria-label={`${treeKindLabels[node.kind]}：${node.name}`} aria-pressed={selectedId === node.id}
+          <button type="button" className="search-tree-node-select" aria-label={`${isRoot ? "根" : "节点"}：${node.name}`} title={[label, node.name, detail].filter(Boolean).join(" · ")} aria-pressed={selectedId === node.id}
             onClick={event => { if (event.detail === 0) onSelect(node.id); }}>
-            <span className="search-tree-node-heading"><span className="search-tree-node-icon"><Icon size={16} /></span><small>{{ root: "研究起点", direction: "探索方向", candidate: "候选方案" }[node.kind]}</small><span className="search-tree-node-count">{count ? `${count} 个分支` : "叶节点"}</span></span>
+            <span className="search-tree-node-heading"><span className="search-tree-node-icon"><Icon size={16} /></span><small>{label}</small><span className="search-tree-node-count">{count ? `${count} 个分支` : "叶节点"}</span></span>
             <strong title={node.name}>{node.name || "未命名"}</strong>
+            {detail && <span className="search-tree-node-detail">{detail}</span>}
           </button>
           {count > 0 && <button type="button" className="search-tree-collapse" aria-label={`${collapsed.has(node.id) ? "展开" : "折叠"} ${node.name}`} aria-expanded={!collapsed.has(node.id)} onClick={() => setCollapsed(current => {
             const next = new Set(current); if (next.has(node.id)) next.delete(node.id); else next.add(node.id); return next;

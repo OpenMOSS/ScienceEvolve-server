@@ -490,7 +490,7 @@ export function WorkflowAdjustmentEditor({ project, eventRevision, gateways, har
         </div>
       </RecommendationProvider> : <p className="adjustment-empty">{loading ? "正在读取当前正式配置…" : "草稿尚未建立。请核对上方说明，使用当前正式配置新建草稿。"}</p>}
     </div>
-    {searchTreeOpen && project.searchTree && <SearchTreeDialog key={project.id} projectId={project.id} onClose={() => setSearchTreeOpen(false)} />}
+    {searchTreeOpen && project.searchTree && <SearchTreeDialog key={project.id} projectId={project.id} agents={Object.keys(project.agents ?? {})} onClose={() => setSearchTreeOpen(false)} />}
     {formalPreview && <div className="modal-backdrop adjustment-submit-backdrop">
       <section className="adjustment-formal-dialog" role="dialog" aria-modal="true" aria-label="查看正式版本"
         onKeyDown={event => {

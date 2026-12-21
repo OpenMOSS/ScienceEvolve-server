@@ -120,6 +120,17 @@ describe("ScopedPullRequestTree", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
+  it("explains Gate review without labeling it a planning or Git failure", () => {
+    const project = integratingFixture();
+    const reason = "Gate 复核后正在等待外部资料，等待结束后将按原路径重试一次。";
+    project.scopedGroupIssues = [{ id: "review", groupRunId: "parent-run", kind: "gate-review", sequence: 1,
+      arrivalRequestId: "repair", reason, retryAt: "2026-12-13T01:15:00Z" }];
+    render(<ScopedPullRequestTree project={project} />);
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.getByText(/预计/)).toHaveTextContent("重试");
+    expect(screen.queryByText(/等待组内协调（规划）/)).not.toBeInTheDocument();
+  });
+
   it("shows durable final issues and never calls a cancelled retained owner an active publisher", () => {
     const project = integratingFixture(); project.scopedPullRequests = [];
     project.scopedGroupIssues = [{ id: "issue-final", groupRunId: "parent-run", kind: "final", sequence: 1,

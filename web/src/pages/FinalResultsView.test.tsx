@@ -72,6 +72,18 @@ describe("FinalResultsView", () => {
     expect(getDisplayedFile).toHaveBeenCalledTimes(extension === "tex" ? 1 : 0);
   });
 
+  it("reads the exact selected Git-off publication after the same path is republished", async () => {
+    const item = { agent: "analyst", path: "reports/result.md", title: "Result" };
+    const selected = { ...item, artifactId: "first", sha256: "a".repeat(64) };
+    const project = normalizeProject({ ...baseProject, git: { enabled: false },
+      display: { primary: selected, items: [] },
+      artifacts: [{ ...item, id: "latest", sha256: "b".repeat(64) }] });
+    vi.mocked(getDisplayedFile).mockResolvedValue({ path: item.path, name: item.title, kind: "markdown", content: "# Selected version" });
+    render(<FinalResultsView projectId="prj_results" project={project} />);
+    expect(await screen.findByRole("heading", { name: "Selected version" })).toBeVisible();
+    expect(getDisplayedFile).toHaveBeenCalledWith("prj_results", selected);
+  });
+
   it("renders a PDF that still passes its publication check", async () => {
     const item = { agent: "analyst", path: "paper/main.pdf", title: "Paper" };
     const project = normalizeProject({ ...baseProject, display: { primary: item, items: [] }, artifacts: [{ ...item, id: "published-paper" }] });

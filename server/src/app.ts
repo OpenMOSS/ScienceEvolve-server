@@ -10,12 +10,14 @@ import express, {
 import { z, ZodError } from "zod";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { sendVerifiedArtifact } from "./verified-artifact-response.js";
 import { fileURLToPath } from "node:url";
 import { createReadStream, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { AppConfig } from "./config.js";
 import type { EventHub } from "./event-hub.js";
 import type { Orchestrator } from "./orchestrator.js";
+import { SearchTreeRequestError } from "./search-tree.js";
 import { CollaborationStateError } from "./collaboration-state/errors.js";
 import { workflowAdjustmentSubmissionBodySchema, workflowAdjustmentWithdrawalBodySchema } from "./workflow-adjustments.js";
 import type { ProjectStorage } from "./storage.js";
@@ -1685,7 +1687,6 @@ export function createApp(dependencies: AppDependencies) {
           return;
         }
         let mediaType = "text/plain";
-        let content: Buffer;
         const rawAgent = sourceBound ? (sourceKind === "agent" ? request.params.sourceId : undefined) : request.query.agent;
         const agent = String(rawAgent ?? "");
         const workspaceId = sourceBound ? (sourceKind === "workspace" ? request.params.sourceId : undefined)
@@ -1703,6 +1704,11 @@ export function createApp(dependencies: AppDependencies) {
           : String(request.query.artifactId);
         const commitSha = sourceBound ? (revision === "live" ? undefined : revision)
           : request.query.commitSha === undefined ? undefined : String(request.query.commitSha);
+        const sha256 = request.query.sha256;
+        if (sha256 !== undefined && (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) ||
+            typeof request.query.artifactId !== "string" || !artifactId || workspaceId || commitSha || project.git?.enabled)) {
+          response.status(400).json({ error: "SHA-256 requires a non-Git publication and artifact ID" }); return;
+        }
         if (artifactId !== undefined && (!artifactId || artifactId.length > 512)) {
           response.status(400).json({ error: "Invalid artifact identity" });
           return;
@@ -1733,25 +1739,33 @@ export function createApp(dependencies: AppDependencies) {
         );
         const published = !workspaceId ? project.artifacts?.filter((artifact) =>
           artifact.agent === agent &&
-          artifact.path === workspaceArtifact.relativePath &&
-          (!project.git?.enabled || ((!artifactId || artifact.id === artifactId) &&
-          (!commitSha || artifact.gitSource?.commitSha === commitSha)))
+          (artifact.path === workspaceArtifact.relativePath ||
+            (!project.git?.enabled && artifact.path === artifactPath && `${agent}/shared/${artifact.path}` === workspaceArtifact.relativePath)) &&
+          (!artifactId || artifact.id === artifactId ||
+            (!project.git?.enabled && sha256 === undefined && artifactId === `workspace:${workspaceArtifact.relativePath}`)) &&
+          (!commitSha || artifact.gitSource?.commitSha === commitSha) &&
+          (sha256 === undefined || artifact.sha256 === sha256)
         ).reverse().sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).at(0) : undefined;
-        if (published) {
-          try {
-            await storage.resolvePublishedArtifactRecord(
-              request.params.projectId,
-              published
-            );
-          } catch {
-            response.status(409).json({
-              error: "Published artifact changed after publication and must be republished"
-            });
-            return;
-          }
+        if (!published && (sha256 !== undefined ||
+            (artifactId && artifactId !== `workspace:${workspaceArtifact.relativePath}`))) {
+          response.status(404).json({ error: "Artifact publication not found" }); return;
         }
         mediaType = workspaceArtifact.mediaType;
         const download = request.query.download === "1";
+        if (published && !published.sha256 && (!project.git?.enabled || !published.gitSource)) {
+          response.status(409).json({ error: "Published artifact has no integrity identity and must be republished" }); return;
+        }
+        if (published?.sha256) {
+          if (!preview && !download && !isBrowserInlineMediaType(mediaType) &&
+              (published.size > MAX_ARTIFACT_PREVIEW_BYTES || !isTextArtifactMediaType(mediaType))) {
+            response.status(415).json({ error: "This workspace file is available for download but not text preview" }); return;
+          }
+          await sendVerifiedArtifact(workspaceArtifact.sourcePath, { size: published.size, sha256: published.sha256 }, response, () => {
+            response.type(mediaType);
+            response.setHeader("Content-Disposition", `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(path.basename(artifactPath))}`);
+          });
+          return;
+        }
         if (preview || download || isBrowserInlineMediaType(mediaType)) {
           response.setHeader("Content-Type", mediaType);
           response.setHeader("Content-Length", String(workspaceArtifact.size));
@@ -1776,7 +1790,7 @@ export function createApp(dependencies: AppDependencies) {
           });
           return;
         }
-        content = workspaceId ? await readFile(workspaceArtifact.sourcePath) : (
+        const content = workspaceId ? await readFile(workspaceArtifact.sourcePath) : (
           await storage.readWorkspaceArtifact(
             request.params.projectId,
             agent,
@@ -2180,7 +2194,8 @@ export function createApp(dependencies: AppDependencies) {
         const input = userInterventionResponseSchema.parse(request.body);
         const project = await orchestrator.respondToUserIntervention(
           request.params.projectId,
-          input.message
+          input.message,
+          input.interventionId
         );
         response.json({ project });
       } catch (error) {
@@ -2285,6 +2300,10 @@ export function createApp(dependencies: AppDependencies) {
         ),
         issues: validationIssues
       });
+      return;
+    }
+    if (error instanceof SearchTreeRequestError) {
+      response.status(error.status).json({ error: redactTrace(error.message) });
       return;
     }
     if (error instanceof ProjectInputUploadError) {

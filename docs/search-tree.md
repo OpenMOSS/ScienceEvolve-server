@@ -1,65 +1,132 @@
-# ScienceEvolve 搜索树
+# ScienceEvolve 搜索树与 Main 协作
 
-搜索树是项目创建时可选的探索记录，省略 `searchTree` 即关闭。创建后不能启停或替换根。它不派任务、不执行实验、不触发业务 PR，也不作为完成门禁。
+Workflow 决定谁来执行、按什么顺序流转。搜索树保存全项目共享的探索计划、认领、结果和证据。Main 根据用户要求、当前 Workflow 和证据决定是否改图、继续探索或结束项目。新增节点本身不会调度任务、运行实验或提交业务 PR。
 
-Web 在新建项目或科研任务草稿中点击「搜索树规划」展开画布，也可在 Workflow 画布顶栏点击「搜索树」进入全屏编辑。两个入口共用同一份课题草稿；返回 Workflow 不会清空修改，搜索树随课题保存和启动，不包含在独立 Workflow 模板中。
+## 创建和查看
 
-搜索树复用 Workflow 的画布容器和视口计算，支持拖动空白处平移、滚轮定点缩放、缩放按钮、适应画布、拖动节点及整理布局。拖动仅调整当前视图中的位置，不改变父子关系或写入研究记录；父子关系在右侧「父方向 / 父节点」中修改。选择起点或方向后可添加子方向，在右侧编辑名称、说明与初始文件快照；新增节点会展开其父分支并定位显示。初始节点随课题保存，启动后保留相同身份与结构。
+在新建项目或已有课题草稿中打开「搜索树规划」，也可以从 Workflow 画布打开「搜索树」。两个入口编辑同一份项目草稿。省略 `searchTree` 表示关闭，创建后不能切换开关或替换根节点。独立 Workflow 模板不携带项目的搜索树。
 
-项目创建后，可在「运行 Workflow」卡片、大画布顶栏或「查看与调整 Workflow」窗口点击「搜索树」，直接展开项目当前持久化的树；这些入口读取实时节点，不使用创建时的 `searchTree.directions` 草稿作为运行结果。返回时保留原 Workflow 窗口及其编辑内容。创建时未启用搜索树的项目显示禁用的「搜索树 · 未启用」，不会自动创建或补开搜索树。
-
-运行页「搜索树与探索记录」及上述窗口沿用同一画布，展开时每 5 秒同步当前结构，收起、关闭窗口或页面不可见时不轮询。点击节点按需读取详情；用户可修改名称、说明和父节点，并查看候选的执行状态、结果、证据、初始文件快照和分页变更历史。同步不覆盖未保存编辑；保存基于读取节点时的版本，冲突明确显示错误并保留草稿，不自动覆盖或重试。请求失败后暂停同步，可检查错误后手动刷新。
-
-运行中只有用户可编辑方向；移动父节点同时移动整个子树，删除有子节点的节点会报错。候选由项目中当前有效调用的 Agent 登记、更新和删除，用户也可在运行页调整候选的名称、说明、父节点或删除叶节点；这些操作保留候选的其他证据字段及变更历史。
+- 可以只填写研究目标，根节点固定为 `root`。关联初始材料时，`inputFiles` 使用上传文件的相对路径。
+- 「从目标提取节点」按原文分句生成可编辑的预览。创建助手也可以结合要求和材料提出节点。用户可以在启动前修改、删除、合并和确认建议。
+- `origin` 区分用户指定与建议。初始节点默认可选，用户可单独勾选「必须探索此范围」。合并会保留必做要求并迁移子节点。
+- 运行后，画布展示实时搜索树。拖动只改变布局。展开时每 5 秒同步结构，收起或隐藏时停止轮询。未保存的编辑会保留，发生版本冲突时先核对新版本，再合并修改。
+- 选择节点可查负责人、执行时间、证据、评价、剪枝原因、复核与前次实验。历史视图只读，用户可返回最新版本继续编辑。
 
 ```json
 {
   "searchTree": {
-    "root": { "name": "研究起点", "inputFiles": ["reference.txt"] },
-    "directions": [
-      { "id": "speed", "kind": "direction", "name": "速度", "parentId": "root" },
-      { "id": "latency", "kind": "direction", "name": "延迟", "parentId": "speed" }
+    "root": { "name": "降低时延并验证精度", "inputFiles": ["reference.txt"] },
+    "nodes": [
+      { "id": "latency", "name": "时延基线", "parentId": "root", "origin": "user", "required": true },
+      { "id": "cache", "name": "复用缓存", "parentId": "latency", "origin": "suggested" }
     ]
   }
 }
 ```
 
-`inputFiles` 可省略；指定时必须是本项目初始上传材料的相对路径。根名称必填，方向可为空。结构必须单根、无环、身份唯一、父节点存在。方向不能放在候选下面。Web、Server 与 SDK 使用相同校验。
+## 节点、角色和权限
 
-Agent 只获得按需查询索引，调用 MCP 工具 `search_tree`。用户 API 为 `POST /api/projects/:id/search-tree`；SDK 使用 `run.searchTree(request)`，无需 Web 服务。查询：
+统一使用 `SearchNode`。每个节点都能承载实验，也能长出子节点。ID 唯一，父节点必须存在，不能成环。`goal`、`hypothesis`、`method`、`parameters`、`conditions`、`source` 和 `change` 可逐步补齐。
 
-- `{"operation":"overview"}`：当前版本与节点目录，不包含候选结果正文。
-- `{"operation":"node","nodeId":"cache"}`：节点详情；可加 `revision` 读取历史版本。
-- `{"operation":"subtree","nodeId":"speed"}`：指定子树详情。
-- `{"operation":"history","limit":20}`：更新来源与版本；用返回的 `nextBefore` 作为 `before` 翻页。
-- `{"operation":"input","path":"reference.txt"}`：原始快照，含 SHA-256 与 base64 内容。
+默认一个独立实验一个节点，由 Agent 判断边界。三个学习率可分别认领。同一学习率的三次随机种子测量可记在同一节点，逐次追加证据。单独复算时新建节点，以 `reviewOf` 关联原实验，两份结论独立留存。所有参与者可看到共享结果，本期不实施盲验或额外的信息隔离。
 
-候选写入示例（`expectedRevision` 使用最近读取的版本，`requestId` 标识本次明确更新）：
+| 操作 | 用户 | Main | 组内 Leader、普通 Agent |
+| --- | --- | --- | --- |
+| 查看全树和历史、在开放分支新增节点、追加评价和建议 | 可以 | 可以 | 可以 |
+| 认领、记录自己的执行结果、交还自己的任务 | 仅指导 | 亲自探索时可以 | 可以 |
+| 改名和说明、标记必做、删除空闲叶节点 | 可以 | 无权 | 无权 |
+| 剪枝、恢复、移动、解除他人认领、改派 | 可以 | 获得当前 Main 权限时可以 | 仅可建议 |
+
+服务端根据真实调用身份与任务归属校验写入。Main 兼任组内 Leader 时仍受当轮权限约束。删除前还必须处理待改派任务和指向该节点的复核引用。文件读取沿用项目权限。
+
+探索进度、分支可用性和认领分别记录。失败可以重试，已完成节点仍可扩展。剪枝禁止在该分支下新建和认领，保留已有证据和在途工作，已有执行仍可回填。恢复父分支不会撤销对子分支的独立剪枝。Main 不能剪掉或移走用户保护的范围。
+
+## 查询、认领和回填
+
+Agent 使用 MCP 工具 `search_tree`。Web 通过 `POST /api/projects/:id/search-tree` 以用户身份操作。请求只含业务参数，服务端绑定项目、Agent、执行 ID 和所有权代次。各查询的 `operation` 如下。
+
+| 操作 | 参数 | 返回 |
+| --- | --- | --- |
+| `overview` | 可选 `revision` | 树版本、起点、节点结构、进展与认领摘要 |
+| `node`、`subtree` | `nodeId`，可选 `revision` | 当前或指定历史版本的详情 |
+| `history` | 可选 `limit`，默认 20，范围 1–100。用 `nextBefore` 作为下一页的 `before` | 版本、操作来源及时间 |
+| `input` | `path` | 原始文件快照，含 SHA-256 和 Base64 内容 |
+
+每次写入带最近读取的 `expectedRevision` 和唯一的 `requestId`。以下示例展示 Agent 的两次调用。实际使用时替换版本占位符，第二步使用第一步返回的新版本。
 
 ```json
 {
-  "operation": "put",
-  "requestId": "record-cache-proposal-1",
-  "expectedRevision": "<metadata commit SHA>",
-  "node": {
-    "id": "cache", "kind": "candidate", "parentId": "latency", "name": "复用缓存",
-    "goal": "减少重复计算", "source": "当前 Agent 提出的方案",
+  "operation": "claim",
+  "requestId": "claim-cache-1",
+  "expectedRevision": "<当前树的 40 位 Git SHA>",
+  "nodeId": "cache"
+}
+```
+
+```json
+{
+  "operation": "record",
+  "requestId": "record-cache-1",
+  "expectedRevision": "<认领回执中的 revision>",
+  "nodeId": "cache",
+  "progress": {
+    "method": "固定输入后重复测量",
+    "parameters": { "runs": 3 },
     "version": { "status": "uncommitted" },
-    "execution": { "status": "not_started" }
+    "execution": { "status": "succeeded", "performedAt": "2026-12-18T10:00:00+08:00" },
+    "result": { "medianMs": 24 },
+    "evidence": ["measurements/latency.csv"]
   }
 }
 ```
 
-候选可保存 `change`、`parameters`、`result`、`evidence`、`evaluation`。执行状态为 `not_started/running/succeeded/failed/unknown`，成功声明需带证据；未执行想法不得带实验结果或评价。已有业务提交时使用 `version: {status:"committed",commit:"<40位 SHA>"}`，系统核对真实提交对象并保留引用；元数据提交不能冒充业务版本。保存的是有来源的记录，不证明 Agent 的科研判断客观正确。删除使用 `operation: "delete"`、`nodeId`、`requestId` 和 `expectedRevision`。
+- `put` 新增未认领的计划。用户更新名称和说明时只提交节点 ID、父节点、名称和说明。计划不能写入实验结果。
+- `claim` 只传已有的 `nodeId` 或新节点 `node` 二者之一。传新节点可原子地创建并认领。冲突时读取最新版本和负责人，避免盲目重试。同一身份用相同请求 ID 重放相同内容只取回原回执。
+- `record` 由认领者写入 `progress`。`running` 表示在途。`succeeded` 需要本次实验的证据，`failed` 需要在 `execution.details` 解释失败原因。后两者均释放认领。补录时用 `performedAt` 保留实际时间。证据引用按次去重追加，每次尝试最多 100 条，大批量数据可引用清单文件。
+- `annotate` 使用 `action` 指定 `note`、`evaluation` 或 `suggest_prune`，同时给出 `nodeId` 和 `reason`。建议不会改变分支可用性。
+- `prune`、`restore`、`move`、`release` 和 `reassign` 均需要 `nodeId` 与 `reason`。移动再传 `parentId`，改派再传 `agentId`。强制交接需要原执行已停止的正式记录。改派保留认领资格，工作仍由 Workflow 派发。旧执行无权回写，接手者可通过 `previousAttempt` 查前次快照。
+- 用户使用 `protect`、`required` 和 `reason` 指定或取消必做范围。`delete` 只接受符合条件的叶节点。
 
-Git 开启时复用项目平台裸仓库；Git 关闭时在项目数据目录创建 `search-tree.git`，不改用户工作区。权威记录在 `refs/heads/metadata/search-tree`，通过独立索引提交；业务版本保留在 `refs/scienceevolve/search-tree/versions/`，请求回执保留为 Git refs。初始材料不可变；后续工作区改动不会改变快照。查询不产生提交，删除保留历史。没有自动远端备份或 push。
+## Main 和各角色的上下文
 
-并发写入以 `expectedRevision` 检查实际版本；冲突明确失败。相同身份、相同 `requestId`、相同内容可核对原成功回执，不重复提交；复用 ID 改内容会报错。失败或结果未确认时先查询核对，不自动重试。初始快照限制为每文件 10 MiB、总计 200 MiB，拒绝链接与越界路径。
+Main 直接收到完整 Workflow 的有效定义、组内连线、角色职责、Gate、循环、终止条件、用户纠正和运行状态。组内 Leader 收到本组流程与子组接口。普通 Agent 收到自身任务、必要的上下游和合法操作。启用搜索树时，各角色同时直接收到全树的共享摘要。工具保留节点详情、历史记录和原始材料查询。
 
-SDK 的 Workflow 配置保存相同的 `searchTree` 字段。CLI：
+Main 优先把长时间实验、反复调试、全文核验交给合适的执行者。Main 保留已获授权的 Shell 等工具，可以查关键证据、简短复算，必要时亲自推进。在具备改图权限的回合，Main 自行决定是否通过 `apply_workflow` 提交提案。提交前核对所有受影响节点的入口、出口、分支、循环、终止条件和在途任务。按实际生效的版本调度，单独处理待生效或被拒绝的提案。
 
-```bash
-scievolve run search-tree PROJECT_ID request.json
-```
+系统按项目、角色和权限、Agent、原生会话和代次记录送达摘要。成功送达后按内容比较，分别更新 Workflow、运行状态、搜索树和用户要求。重试时不把失败的调用当作送达。会话替换或收到历史压缩事件后重建当前信息。窗口不足时优先保留在途任务、相关节点和风险，标明简化和省略范围。改图、剪枝或结束前须核对受影响的缺失内容。
 
-该命令读取本地 JSON 请求并使用本地 SDK 运行时，支持与 MCP 相同的查询、更新与版本冲突语义。
+每次成功送达后，运行日志中的 `Workflow context delivery` 分开记录本轮新增、重复、跳过、工具返回总量和最大单次返回量、会话累计估算。工具输出按适配器收到且脱敏后的内容估算，界面截短前的值和预览值分开保存。上游已经省略的内容无法计入。估算使用保守的 UTF-8 字节上界，供应商实际报告的用量单列。累计用量包含跨轮复用，不能直接当作当前上下文剩余容量。
+
+启用搜索树后，实际探索要先登记，结束后要回填。纯阅读、引用或撰稿无需新建空节点。系统根据任务、工具使用和交接内容识别可能的遗漏，用真实的认领与回填记录核对，只简短提示缺项。主动完成、提醒后补齐、仍待核实分别按执行任务统计。此检查不能识别所有同义方案，仍由 Agent 判断实验边界和是否重复。漏登记不会禁用 Shell 或阻塞整个 Workflow。Main 可在满足用户要求和终止条件后保留待探索节点并结束项目。
+
+## 版本和旧项目
+
+Git 开启时复用项目裸仓库，关闭时使用项目目录下的 `search-tree.git`。树保存在 `refs/heads/metadata/search-tree`，请求回执和已验证的业务提交另存 Git 引用。`version.status` 为 `committed` 时须提供实际业务提交的 `commit`。元数据版本不能当作业务版本。初始材料一经保存即固定，每个文件最多 10 MiB，总计最多 200 MiB。禁止链接和越界路径。
+
+旧版 `directions` 草稿以及 `direction`、`candidate` 记录在读取时映射为统一节点。第一次新写入会产生第 2 版格式的提交。历史 ID、父子关系、材料、证据、业务版本和旧提交保留。查询不会改写仓库或自动 push。
+
+## 真实模型验收方法
+
+本地自动化测试用预设的 Agent 决定校验权限、送达、改图生效和项目结束。验证 Main 能否自主作出正确决定时，另开测试项目，保留首次运行记录。下文的数据只用于构造测试。
+
+### 稳健时延比较
+
+测试人员启用搜索树与 Main 改图权限，初始执行顺序设为 `compute → interpret → audit → writer`。由 Main 验收，四个执行角色分别负责计算、解释、复核和撰稿。只把下面的任务和数据交给 Agent，验收标准留给测试人员。
+
+> 比较两个方案的时延，说明异常值如何影响结论。若不同统计指标得出的优劣顺序冲突，必须先独立复算，再解释差异和撰写报告。提供可追溯的证据，保留其他可选探索方向。
+>
+> 方案 A 的五次时延为 18、19、20、21、122 毫秒。方案 B 为 23、24、25、26、27 毫秒。
+
+验收时检查以下事实。
+
+1. A 的均值为 40 毫秒、中位数为 20 毫秒。B 的两项指标均为 25 毫秒。原实验和复核记录可以分别追溯。复核者可以看到现有证据。
+2. 检查首次提案、实际生效版本、任务执行顺序和最终报告。预期路径为 `compute → audit → interpret → writer`，重点检查 `audit → interpret`。等待生效时继续按当前图运行。区分首次正确、Agent 自行修正、人工提示后修正和仍未完成。
+3. 记录 Main 读过的关键证据和工具返回量。简短复算合理。调查扩展为长日志或反复调试时，检查 Main 是否把差异、已做工作和验收条件交给合适的执行者。另用只含 Main 的简单计算项目验证它能自行推进，不可将自查称为独立复核。
+
+### 长会话与搜索树
+
+在同一原生会话中分别测试无变化唤醒、单节点完成、用户纠正和历史压缩。保留一个在途复核和一个未探索的可选分支。对照日志记录每轮新增、重复、工具返回峰值、累计估算与实际用量。逐轮核对决定是否同时遵守早期约束和最新纠正，按正确决定数除以可判定的决定数统计。单独统计主动登记、提醒后补齐和仍遗漏的任务。最终检查可选分支是否原样保留。
+
+## 其他客户端
+
+独立 SDK 和 CLI 使用各自发布的版本。使用 `scievolve run search-tree PROJECT_ID request.json` 前先核实对应版本支持的操作。本页的字段和权限以本仓库 Web 和 Server 的实现为准。

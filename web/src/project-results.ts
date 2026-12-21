@@ -41,6 +41,7 @@ export function projectResultSelection(project: Project): DisplaySelection | und
   ).sort((left, right) => Number(right.agent === project.orchestration.termination.agent) - Number(left.agent === project.orchestration.termination.agent) ||
     (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "")
   ).map(artifact => ({ agent: artifact.agent!, path: artifact.path, title: artifact.title || artifact.name,
-    ...(project.git?.enabled ? { artifactId: artifact.id, commitSha: artifact.commitSha } : {}) }));
+    ...(project.git?.enabled ? { artifactId: artifact.id, commitSha: artifact.commitSha } :
+      artifact.id ? { artifactId: artifact.id, sha256: artifact.sha256 } : {}) }));
   return items[0] ? { primary: items[0], items: items.slice(1) } : undefined;
 }

@@ -8,7 +8,7 @@ export function artifactRelativeResourceUrl(projectId: string, artifact: Artifac
   const source = new URL(artifact.path.split("/").map(encodeURIComponent).join("/"), "https://project-artifact.invalid/");
   const target = new URL(original, source);
   if (target.origin !== source.origin) return reference;
-  const dependency = { ...artifact, path: decodeURIComponent(target.pathname.slice(1)), id: undefined };
+  const dependency = { ...artifact, path: decodeURIComponent(target.pathname.slice(1)), id: undefined, sha256: undefined };
   const resource = /\.(?:html?|xhtml)$/i.test(dependency.path)
     ? getArtifactHtmlPreviewUrl(projectId, dependency) : getArtifactViewUrl(projectId, dependency);
   const url = new URL(resource, document.baseURI);

@@ -173,7 +173,7 @@ export function agyOfficialEventMapper(expectedSessionId?: string): OfficialEven
     const method = eventString(frame.method);
     const params = eventRecord(frame.params);
 
-    if (method === "scion/acp.turn_completed") {
+    if (method === "scienceevolve/acp.turn_completed") {
       const sessionId = eventString(params?.sessionId);
       if (boundSessionId && sessionId && sessionId !== boundSessionId) return [];
       const text = safeEventText(params?.text);
@@ -278,6 +278,7 @@ export function agyOfficialEventMapper(expectedSessionId?: string): OfficialEven
             status: failed ? "failed" : "completed",
             ...(input !== undefined ? { input } : {}),
             outputPreview: bounded.text,
+            ...(bounded.outputEstimate !== undefined && { outputEstimate: bounded.outputEstimate }),
             truncated: bounded.truncated,
             ...(failed ? { isError: true } : {})
           }

@@ -963,7 +963,7 @@ function isLegacyReasoningEffort(value: unknown): value is LegacyReasoningEffort
   return value === "low" || value === "medium" || value === "high" || value === "xhigh";
 }
 
-export const userInterventionResponseSchema = z.object({ message: z.string().trim().min(1).max(100_000) }).strict();
+export const userInterventionResponseSchema = z.object({ interventionId: z.string().min(1).max(512).optional(), message: z.string().trim().min(1).max(100_000) }).strict();
 export const projectUserInputSchema = z.object({
   message: z.string().trim().min(1).max(100_000),
   /** Chat is queued for the project Main. Formal input uses the requested scheduling boundary. */

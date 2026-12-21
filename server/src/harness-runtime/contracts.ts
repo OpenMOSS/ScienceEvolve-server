@@ -207,6 +207,7 @@ export type HarnessAdapterRequest = Omit<
   | "onPendingMainAssistance"
   | "onMainAssistanceDeliveryFailed"
   | "onProjectStateRequest"
+  | "searchClaimStopped"
   | "onPendingControlResults"
   | "onPendingWorkflowAdjustments"
   | "onPrepareWorkflowAdjustmentInput"
@@ -248,6 +249,8 @@ export interface HarnessToolEventData {
   status: "started" | "updated" | "completed" | "failed";
   input?: unknown;
   outputPreview?: string;
+  /** Estimated size of the redacted result seen by the adapter before display clipping. */
+  outputEstimate?: number;
   truncated?: boolean;
   isError?: boolean;
   durationMs?: number;
@@ -370,6 +373,8 @@ export interface InvocationRecoveryBudget {
 }
 
 export interface HarnessAdapterContext {
+  /** Native session history changed. The next turn must restore the effective context. */
+  onContextCompacted?: () => void | Promise<void>;
   request: HarnessAdapterRequest;
   spec: InvocationSpec;
   /** Report an official native identity; the Facade validates and persists it. */

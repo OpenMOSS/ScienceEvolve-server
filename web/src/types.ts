@@ -747,9 +747,10 @@ export interface DisplayItem {
   agent: AgentName;
   path: string;
   title: string;
-  /** Immutable server-owned binding for a Git-backed accepted display. */
+  /** Publication identity paired with its Git revision or content digest. */
   artifactId?: string;
   commitSha?: string;
+  sha256?: string;
 }
 
 export interface DisplaySelection {
@@ -1304,10 +1305,7 @@ export interface MainAssistanceRecord {
   error?: string; createdAt: string; updatedAt: string;
 }
 
-export interface SearchTreeConfig {
-  root: { name: string; description?: string; inputFiles?: string[] };
-  directions: { id: string; kind: "direction"; name: string; description?: string; parentId: string }[];
-}
+export type SearchTreeConfig = import("../../server/src/internal/shared/search-tree").SearchTreeConfig;
 
 export interface Project {
   searchTree?: SearchTreeConfig;
@@ -1382,8 +1380,8 @@ export interface Project {
   nodeRuns?: NodeRun[];
   groupRuns?: GroupRun[];
   scopedGroupRuns?: ScopedGroupRun[];
-  scopedGroupIssues?: Array<{ id: string; groupRunId: string; kind: "plan" | "route" | "final"; sequence: number;
-    arrivalRequestId: string; reason: string; finalOwnershipEpoch?: number }>;
+  scopedGroupIssues?: Array<{ id: string; groupRunId: string; kind: "plan" | "route" | "final" | "gate-review"; sequence: number;
+    arrivalRequestId: string; reason: string; finalOwnershipEpoch?: number; retryAt?: string }>;
   scopedManagementTurns?: Array<{ projectId: string; groupRunId: string; agentId: string; invocationId: string; coordinatorEpoch: number; status: string; runtimePath?: string }>;
   scopedArrivals?: ScopedArrival[];
   scopedExecutions?: ScopedExecution[];

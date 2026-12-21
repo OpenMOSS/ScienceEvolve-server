@@ -1,4 +1,5 @@
 import { StringDecoder } from "node:string_decoder";
+import { injectionTokenEstimate } from "../context-injection-budget.js";
 import { redactTrace } from "../utils.js";
 import type { AgentActivitySignal, TraceSink } from "../types.js";
 import type {
@@ -42,6 +43,7 @@ const CANONICAL_TOOL_FIELDS = new Set([
   "status",
   "input",
   "outputPreview",
+  "outputEstimate",
   "truncated",
   "isError",
   "durationMs"
@@ -76,7 +78,16 @@ const IDENTIFIER_LIMIT = 512;
 const SOURCE_TYPE_LIMIT = 512;
 const TOOL_NAME_LIMIT = 512;
 
+/** Inspect native lifecycle metadata only, never tool output or assistant prose. */
+export function isContextCompaction(frame: Record<string, unknown>): boolean {
+  const params = frame.params as { item?: { type?: string }; event?: { type?: string } } | undefined;
+  const item = frame.item as { type?: string } | undefined;
+  return [frame.method, frame.type, params?.event?.type, params?.item?.type, item?.type].some(type =>
+    typeof type === "string" && /(?:^|[./_-])(?:context[._/-]?)?(?:compact(?:ion|ed)|context[._/-]reset)(?:$|[./_-](?:end|completed|done)$)/i.test(type));
+}
+
 export interface OfficialEventBridgeOptions {
+  onContextCompacted?: () => void | Promise<void>;
   descriptor: HarnessDescriptor;
   invocationId: string;
   mapEvent: OfficialEventMapper;
@@ -159,6 +170,7 @@ export class OfficialEventBridge {
           "Official event frame must be a JSON object"
         );
       }
+      if (this.options.onContextCompacted && isContextCompaction(value)) await this.options.onContextCompacted();
       let mapped: HarnessEventDraft[];
       try {
         mapped = this.options.mapEvent(value, this.options.protocol);
@@ -365,11 +377,11 @@ export function nativeUserNoticeFromResult(result: unknown): { nativeUserNotice?
   return block ? { nativeUserNotice: block.text } : {};
 }
 
-export function boundedPreview(value: unknown): { text: string; truncated: boolean } {
+export function boundedPreview(value: unknown): { text: string; truncated: boolean; outputEstimate?: number } {
   const raw = typeof value === "string" ? value : stableEventValue(value);
   const safe = redactTrace(raw);
   return safe.length > TOOL_RESULT_PREVIEW_LIMIT
-    ? { text: safe.slice(0, TOOL_RESULT_PREVIEW_LIMIT), truncated: true }
+    ? { text: safe.slice(0, TOOL_RESULT_PREVIEW_LIMIT), truncated: true, outputEstimate: injectionTokenEstimate(safe) }
     : { text: safe, truncated: false };
 }
 
@@ -550,6 +562,11 @@ function validateCanonicalTool(
     const output = boundedPreview(tool.outputPreview);
     safe.outputPreview = output.text;
     payloadTruncated ||= output.truncated;
+    if (output.outputEstimate !== undefined) safe.outputEstimate = output.outputEstimate;
+  }
+  if (tool.outputEstimate !== undefined) {
+    const measured = canonicalTokenCount(tool.outputEstimate, "tool.outputEstimate");
+    safe.outputEstimate = Math.max(safe.outputEstimate ?? 0, measured);
   }
   if (tool.truncated !== undefined && typeof tool.truncated !== "boolean") {
     throw new Error("Invalid tool truncation flag");
@@ -701,6 +718,7 @@ function sanitizeDraft(draft: HarnessEventDraft): HarnessEventDraft {
         ...(input ? { input: input.text } : {}),
         ...(output ? {
           outputPreview: output.text,
+          ...(output.outputEstimate !== undefined && { outputEstimate: output.outputEstimate }),
           truncated: tool.truncated === true || output.truncated
         } : {})
       }

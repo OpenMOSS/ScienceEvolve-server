@@ -591,7 +591,7 @@ export function WorkflowCanvasRuntime({ project, events, harnesses, runtime: run
           onOpenSearchTree={() => setSearchTreeOpen(true)}
         />
       )}
-      {searchTreeOpen && project.searchTree && <SearchTreeDialog key={project.id} projectId={project.id} onClose={() => setSearchTreeOpen(false)} />}
+      {searchTreeOpen && project.searchTree && <SearchTreeDialog key={project.id} projectId={project.id} agents={Object.keys(project.agents ?? {})} onClose={() => setSearchTreeOpen(false)} />}
       {gitTreeOpen && <GitTreeDialog project={project} onClose={() => setGitTreeOpen(false)} />}
     </>
   );

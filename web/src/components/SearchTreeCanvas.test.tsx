@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SearchTreeCanvas } from "./SearchTreeCanvas";
 
 const root = { id: "root", kind: "root" as const, name: "Research" };
-const direction = { id: "speed", kind: "direction" as const, parentId: "root", name: "Speed" };
+const direction = { id: "speed", kind: "node" as const, parentId: "root", name: "Speed" };
 afterEach(() => vi.restoreAllMocks());
 function fixture() {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 500, width: 900, height: 500, toJSON() {} });
@@ -34,7 +34,7 @@ describe("search tree Workflow canvas interactions", () => {
   });
   it("moves nodes and their connections locally, accepts final pointer coordinates and tidies the layout", () => {
     const { frame, select } = fixture();
-    const button = screen.getByRole("button", { name: "方向：Speed" });
+    const button = screen.getByRole("button", { name: "节点：Speed" });
     const card = button.closest<HTMLElement>(".search-tree-node")!;
     const path = frame.querySelector(".search-tree-links path")!;
     const beforePath = path.getAttribute("d"), beforeX = card.style.left, beforeY = card.style.top;
@@ -50,7 +50,7 @@ describe("search tree Workflow canvas interactions", () => {
   });
   it("cancels interrupted drags and separates clicks from dragging", () => {
     const { frame, select } = fixture();
-    const button = screen.getByRole("button", { name: "方向：Speed" });
+    const button = screen.getByRole("button", { name: "节点：Speed" });
     const card = button.closest<HTMLElement>(".search-tree-node")!;
     const before = card.style.left;
     fireEvent.pointerDown(button, { pointerId: 3, button: 0, clientX: 400, clientY: 100 });

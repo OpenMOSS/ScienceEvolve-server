@@ -19,11 +19,11 @@ it("opens the persisted project tree immediately, reflects Agent updates and sto
   await act(async () => { view = render(<SearchTreeDialog projectId="project-live" onClose={vi.fn()} />); });
   expect(screen.getByRole("dialog", { name: "项目搜索树" })).toBeInTheDocument();
   expect(searchTreeRequest).toHaveBeenCalledExactlyOnceWith("project-live", { operation: "overview" });
-  expect(screen.getByRole("button", { name: "方向：Speed" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "节点：Speed" })).toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "启用搜索树" })).toBeNull();
   expect(screen.queryByText(/修改已同步到课题草稿/)).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "候选：Agent cache" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "节点：Agent cache" })); });
   expect(screen.getByText("results/cache.json")).toBeInTheDocument();
   view.unmount();
   await act(async () => { await vi.advanceTimersByTimeAsync(10000); });

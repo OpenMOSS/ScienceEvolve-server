@@ -315,19 +315,19 @@ describe("NewProjectPage agent configuration", () => {
     expect(within(dialog).getByRole("checkbox", { name: "启用搜索树" })).not.toBeChecked();
     await user.click(within(dialog).getByRole("checkbox", { name: "启用搜索树" }));
     fireEvent.change(within(dialog).getByLabelText("根节点名称"), { target: { value: "推理优化" } });
-    await user.click(within(dialog).getByRole("button", { name: "添加方向" }));
-    fireEvent.change(within(dialog).getByLabelText("方向名称", { exact: true }), { target: { value: "计算优化" } });
+    await user.click(within(dialog).getByRole("button", { name: "添加节点" }));
+    fireEvent.change(within(dialog).getByLabelText("节点名称", { exact: true }), { target: { value: "计算优化" } });
     await user.click(within(dialog).getByRole("button", { name: "返回 Workflow" }));
     expect(workflow).toBeInTheDocument();
     await user.click(workflow.querySelector<HTMLButtonElement>(".canvas-close-button")!);
     await user.click(screen.getByRole("button", { name: "展开搜索树规划" }));
-    expect(screen.getByRole("button", { name: "方向：计算优化" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "方向：计算优化" }));
-    fireEvent.change(screen.getByLabelText("方向名称", { exact: true }), { target: { value: "计算与缓存优化" } });
+    expect(screen.getByRole("button", { name: "节点：计算优化" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "节点：计算优化" }));
+    fireEvent.change(screen.getByLabelText("节点名称", { exact: true }), { target: { value: "计算与缓存优化" } });
     await user.click(screen.getByRole("button", { name: "打开 Workflow 画布编辑器" }));
     await user.click(within(screen.getByRole("dialog", { name: "编辑 Workflow 画布" })).getByRole("button", { name: "编辑搜索树" }));
     dialog = screen.getByRole("dialog", { name: "编辑搜索树" });
-    expect(within(dialog).getByRole("button", { name: "方向：计算与缓存优化" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "节点：计算与缓存优化" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "编辑搜索树" })).toBeNull();
     expect(screen.getByRole("dialog", { name: "编辑 Workflow 画布" })).toBeInTheDocument();
@@ -335,7 +335,7 @@ describe("NewProjectPage agent configuration", () => {
     await user.click(screen.getByRole("button", { name: "创建并启动研究" }));
     await waitFor(() => expect(createProject).toHaveBeenCalledOnce());
     expect(vi.mocked(createProject).mock.calls[0][0].searchTree).toEqual({ root: { name: "推理优化" },
-      directions: [{ id: expect.any(String), kind: "direction", parentId: "root", name: "计算与缓存优化" }] });
+      nodes: [{ id: expect.any(String), kind: "node", origin: "user", parentId: "root", name: "计算与缓存优化" }] });
   });
 
   it("keeps user instructions in text configuration and omits fixed prompts from the canvas", async () => {

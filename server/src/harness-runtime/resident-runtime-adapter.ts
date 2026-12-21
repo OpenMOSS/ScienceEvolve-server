@@ -1,4 +1,8 @@
+import { HANDOFF_CHARACTER_LIMIT, handoffCharacters } from "../content-limits.js";
 import { dispatchMainInboxRequest } from "../main-assistance.js";
+import { isContextCompaction } from "./official-event-bridge.js";
+import { DecisionContext, needsDecisionContext } from "../decision-context.js";
+import { SearchTreeParticipation } from "../search-tree-participation.js";
 import { requestInvocationSearchTree } from "../search-tree-mcp.js";
 import { rejectResidentOpen } from "../resident-lifetime.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -55,8 +59,9 @@ import { compileWorkflowPrompt } from "./invocation-policy.js";
 import { runtimeSystemPrompt } from "../global-system-prompt.js";
 import { type FilesystemAuthority } from "./filesystem-authority.js";
 import { modelRouteBinding, type InvocationGatewayRoute, type InvocationModelRoute } from "./gateway-route.js";
-import { HarnessRuntimeError, ResidentInputPreparationError, ResidentTurnRetryableError, harnessRecoveryDelayMs, proxyFailureError } from "./errors.js";
+import { HarnessRuntimeError, ResidentInputPreparationError, ResidentLaunchPreparationError, ResidentOutputTruncatedError, ResidentTurnRetryableError, harnessRecoveryDelayMs, proxyFailureError } from "./errors.js";
 import { sessionRecoveryNote } from "../internal/shared/session-recovery.js";
+import { nextWorkflowFailureBudget, type WorkflowFailureBudget } from "../workflow-recovery.js";
 import {
   resolveOrchestrationControlMcpCommand,
   resolveResidentControlProxyCommand,
@@ -75,7 +80,8 @@ import { residentScopeId } from "./resident-lease.js";
 import { spawnTrustedUtility } from "./process-host.js";
 import type {
   ResidentTurnAuthorityBroker,
-  ResidentTurnAuthorityLease
+  ResidentTurnAuthorityLease,
+  ResidentTurnOutcome
 } from "./resident-native-driver.js";
 import {
   HarnessRuntimeFacade,
@@ -482,6 +488,14 @@ export class HarnessRuntimeResidentAdapter {
         signal: input.signal,
         onTrace: (kind, message, data) => broker.trace(kind, message, data),
         onFrame: (frame, turn) => broker.acceptFrame(frame, turn)
+      }).catch((error: unknown) => {
+        // The same input error can occur on an already running process. Only
+        // this pre-open boundary proves that the reservation was never used.
+        const scope = input.controlScope;
+        if (scope?.role !== "scoped-agent" || !(error instanceof HarnessRuntimeError) ||
+          error.source !== "inputs" || error.details.stopProof !== undefined) throw error;
+        throw new ResidentLaunchPreparationError({ projectId: scope.projectId, executionId: scope.executionId,
+          ownershipEpoch: scope.ownershipEpoch, invocationId: request.invocationId, runtimePath: input.executionRuntimePath }, error);
       });
       broker.configurePrompt(prepared.spec.inputs, prepared.spec.policy, prepared.filesystemAuthority, Boolean(prepared.filesystemMcp));
       const result = await this.#options.runtime.openResidentScope(prepared);
@@ -543,21 +557,41 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
       let round = 0;
       let inputId = input.inputId;
       let actionsBeforeReminder: ControlActionEnvelope[] | undefined;
+      let handoffBeforeTreeReminder: string | undefined;
       let oversized: OversizedHandoffError | undefined;
+      let truncated: ResidentOutputTruncatedError | undefined;
       for (;;) {
         this.#assertOpen();
-        while ((await this.#runtime.probeResident(this.#nextAuthority())).state === "paused") {
+        let lease = await this.#runtime.probeResident(this.#nextAuthority());
+        while (lease.state === "paused") {
           this.#broker.signal.throwIfAborted();
           await new Promise(resolve => setTimeout(resolve, 250));
           this.#assertOpen();
+          lease = await this.#runtime.probeResident(this.#nextAuthority());
         }
+        if (truncated && (lease.state !== "waiting" || lease.session.nativeId !== this.initialLease.session.nativeId))
+          throw truncated;
         if (notification && experimentNotice) await this.#broker.beginExperimentResume();
         const current = { ...input, inputId, prompt: notification ?? input.prompt,
           ...(notification && (round > 0 || actionsBeforeReminder) ? { supervision: true as const } : {}) };
         let result: AgentRunResult;
         try {
-          result = await this.#submitWithRecovery(current);
+          result = await this.#submitWithRecovery(current, Boolean(truncated));
         } catch (error) {
+          if (error instanceof ResidentOutputTruncatedError && !actionsBeforeReminder) {
+            // Continue once on the original thread. Rotate the capability and
+            // input ID as for a handoff correction. Never replay the assignment.
+            this.#broker.signal.throwIfAborted();
+            truncated = error;
+            actionsBeforeReminder = error.actions;
+            notification = "上一轮输出达到上限。请在原会话中从中断处继续，只处理尚未完成的部分。保留已提交的工具结果，勿重复已经执行的操作。结果不确定时先核对记录。长内容请分段写入文件，最后简短交接。";
+            await this.#broker.trace("status", "单次输出达到上限，正在原会话中续写一次。", {
+              diagnostic: true, errorCode: error.code, inputId, invocationId: input.invocationId
+            });
+            experimentNotice = false;
+            inputId = `${input.inputId}:output-continuation`;
+            continue;
+          }
           if (!(error instanceof OversizedHandoffError) || actionsBeforeReminder) throw error;
           oversized = error;
           actionsBeforeReminder = error.actions;
@@ -567,6 +601,7 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
           inputId = `${input.inputId}:handoff-reminder`;
           continue;
         }
+        if (truncated && !result.handoff?.trim()) throw truncated;
         if (oversized && !result.handoff?.trim()) throw new HarnessRuntimeError("HARNESS_CONTRACT_VIOLATION",
           "The requested rewrite of the oversized handoff was empty", oversized.details, { source: "adapter" });
         notification = this.#broker.siiEnabled ? await this.#broker.waitForExperiments(result.handoff) : undefined;
@@ -578,8 +613,25 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
             notification = "上一轮交接正文为空。请根据本轮已有结果补充一句交接说明，无需重复已执行的操作。";
             continue;
           }
+          const missing = await this.#broker.searchTreeHandoff(result.handoff ?? "");
+          if (missing && !actionsBeforeReminder && !(result.controlActions ?? []).some(a => a.action.tool === "complete_project")) {
+            actionsBeforeReminder = result.controlActions ?? [];
+            handoffBeforeTreeReminder = result.handoff;
+            inputId = input.inputId + ":search-tree-reminder";
+            notification = missing;
+            await this.#broker.trace("status", missing, { searchTreeReminder: true });
+            continue;
+          }
           await this.#broker.remindExperimentState();
           await this.#broker.clearExperimentWait();
+          if (handoffBeforeTreeReminder) {
+            // A short bookkeeping reply must not replace the original business handoff.
+            const reply = result.handoff?.trim();
+            const joined = reply && !handoffBeforeTreeReminder.includes(reply)
+              ? reply.includes(handoffBeforeTreeReminder) ? reply : handoffBeforeTreeReminder + "\n\n" + reply
+              : handoffBeforeTreeReminder;
+            result = { ...result, handoff: handoffCharacters(joined) <= HANDOFF_CHARACTER_LIMIT ? joined : handoffBeforeTreeReminder };
+          }
           const retained = actionsBeforeReminder;
           if (!retained?.length) return result;
           const newActions = (result.controlActions ?? []).filter(action => !retained.some(
@@ -592,9 +644,10 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
     } finally { this.#logicalSubmit = false; }
   }
 
-  async #submitWithRecovery(input: ResidentSubmission): Promise<AgentRunResult> {
+  async #submitWithRecovery(input: ResidentSubmission, continuingOutput: boolean): Promise<AgentRunResult> {
     let current = input;
     let attempt = 0;
+    let budget: WorkflowFailureBudget | undefined;
     let lastError: ResidentTurnRetryableError | undefined;
     for (;;) {
       this.#broker.signal.throwIfAborted();
@@ -611,7 +664,18 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
         attempt += 1;
         const request = this.#retryRequest!;
         const retryDelay = this.#recoveryDelayMs(attempt);
-        const nextRetryAt = new Date(Date.now() + retryDelay).toISOString();
+        const now = Date.now();
+        budget = nextWorkflowFailureBudget(budget, { code: error.code, httpStatus: error.details.httpStatus,
+          progress: "resident-turn", now, delayMs: retryDelay });
+        if (continuingOutput || !budget) {
+          // Do not expose the recoverable inner exception as another retry
+          // source to the project scheduler. Preserve its code and diagnostics.
+          throw new HarnessRuntimeError(error.code, error.safeMessage, {
+            ...error.details, retryBudgetExhausted: true, attempts: attempt,
+            ...(continuingOutput ? { outputContinuationAttempted: true } : {})
+          }, { source: error.source, retryable: false });
+        }
+        const nextRetryAt = new Date(now + retryDelay).toISOString();
         await request.onHarnessRecovery?.({ phase: "waiting", inputId: current.inputId,
           invocationId: input.invocationId, harnessId: this.#harnessId, attempt,
           errorCode: error.code, message: error.safeMessage, nextRetryAt });
@@ -664,6 +728,10 @@ class FacadeResidentHandle implements HarnessRuntimeResidentHandle {
       } catch (error) {
         await this.#broker.cancelPrepared(turn).catch(() => undefined);
         if (error instanceof ResidentInputPreparationError) throw new ResidentTurnPreparationError(error.cause);
+        if (error instanceof ResidentOutputTruncatedError) {
+          // Validate receipts before replacing their per-turn authority.
+          this.#runtime.validateResidentTurnResult({ controlActions: error.actions }, this.#retryRequest);
+        }
         throw error;
       }
     });
@@ -779,6 +847,8 @@ interface PreparedControlAuthority {
 }
 
 interface PreparedTurnAuthority {
+  delivery?: DecisionContext;
+  participation?: SearchTreeParticipation;
   inboxPath: string;
   inputs: InvocationInputs;
   supplementaryIndexes: AgentContextIndex[];
@@ -797,6 +867,8 @@ interface PreparedTurnAuthority {
 }
 
 class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
+  #participation?: SearchTreeParticipation;
+  searchTreeHandoff(summary: string) { return this.#participation?.handoff(summary); }
   get siiEnabled(): boolean { return Boolean(this.#options.siiBinding); }
   get signal(): AbortSignal { return this.#options.siiBinding?.signal ?? this.#options.signal; }
   waitForExperiments(handoff: string | undefined): Promise<string | undefined> { return this.#options.siiBinding?.wait(handoff, (kind, message, data) => this.trace(kind, message, data)) ?? Promise.resolve(undefined); }
@@ -889,8 +961,10 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
             turn: structuredClone(input)
           })
         : undefined;
+      const participation = requestWithoutControl.project.searchTree && needsDecisionContext(requestWithoutControl)
+        ? new SearchTreeParticipation(requestWithoutControl, input.prompt) : undefined;
       control = controlAuthority
-        ? await this.#prepareControl(requestWithoutControl, input, controlAuthority, controller.signal)
+        ? await this.#prepareControl(requestWithoutControl, input, controlAuthority, controller.signal, participation)
         : undefined;
       const request: AgentRunRequest = {
         ...requestWithoutControl,
@@ -917,10 +991,15 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
       assertInvocationRoute(route);
       // Bounded supplements retain their invocation and native Session, but
       // each submitted input owns a new native event/call sequence.
+      let delivery: DecisionContext | undefined;
       const frameSink = this.#options.runtime.createResidentTurnFrameSink(
         request,
         input.inputId,
-        "nativeCodexProfileHome" in route ? undefined : route.sourceProtocol
+        "nativeCodexProfileHome" in route ? undefined : route.sourceProtocol,
+        event => {
+          delivery?.observe(event);
+          if (event.kind === "tool.completed" && event.tool && !event.tool.isError) participation?.observeTool(event.tool.name);
+        }
       );
       const context = this.#promptContext;
       if (!context) throw adapterError("Resident prompt context was not prepared");
@@ -939,7 +1018,11 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
       }
       const resultNotification = request.onPendingControlResults
         ? await request.onPendingControlResults(input.inputId, structuredClone(this.#nativeSession!)) : "";
-      const unboundedPrompt = [
+      if (!input.supervision && needsDecisionContext(request)) {
+        delivery = await DecisionContext.prepare(request, inputs, context.policy, this.#nativeSession,
+          Boolean(runtime.durableRehydrate));
+      }
+      const unboundedPrompt = delivery?.render({ inbox: input.prompt, prefix: resultNotification }) ?? [
         resultNotification,
         input.supervision ? input.prompt : compileWorkflowPrompt(request, inputs, context.policy, { inlineInbox: input.prompt }),
       ].filter(Boolean).join("\n\n");
@@ -959,6 +1042,7 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
           : {})
       };
       const prepared: PreparedTurnAuthority = {
+        delivery, participation,
         inboxPath: inputs.inboxPath,
         inputs,
         supplementaryIndexes: [],
@@ -1130,6 +1214,8 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
     if (!prepared || !sameTurnAuthority(prepared.nativeTurn ?? prepared.turn, turn)) {
       throw adapterError("Resident protocol frame has no active turn attribution");
     }
+    if (prepared.delivery) await prepared.delivery.observeFrame(frame);
+    else if (isContextCompaction(frame)) await DecisionContext.invalidateSession(prepared.request, this.#nativeSession);
     await prepared.frameSink.accept(frame);
   }
 
@@ -1182,7 +1268,8 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
     request: AgentRunRequest,
     turn: Pick<ResidentTurn, "inputId" | "invocationId" | "prompt">,
     authority: ResidentTurnControlAuthority,
-    signal: AbortSignal
+    signal: AbortSignal,
+    participation?: SearchTreeParticipation
   ): Promise<PreparedControlAuthority> {
     if (!authority || typeof authority.revalidate !== "function" ||
       authority.onRejected !== undefined && typeof authority.onRejected !== "function") {
@@ -1215,6 +1302,7 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
       ...(request.onMainAssistanceRequest || request.onReplyToUser ? { mainAssistanceNotice: async (inputId: string) => await request.onPendingMainAssistance?.(inputId, this.#nativeSession) ?? "", mainAssistance: (value: unknown, callId: string) => dispatchMainInboxRequest(request, value, callId) } : {}),
       ...(request.onWorkflowGateRequest ? { workflowGate: (value: unknown, callId: string) => request.onWorkflowGateRequest!(value, callId) } : {}),
       ...(request.project.searchTree ? { searchTree: input => requestInvocationSearchTree(request, input) } : {}),
+      ...(participation ? { searchTreeReminder: action => participation.control(action) } : {}),
       ...(request.onProjectStateRequest ? { projectState: input => request.onProjectStateRequest!(input) } : {}),
       ...(request.onControlResult ? { onResult: input => {
         if (!this.#nativeSession) throw adapterError("Native Session is unavailable for control result capture");
@@ -1276,7 +1364,7 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
 
   async #release(
     prepared: PreparedTurnAuthority,
-    outcome: "completed" | "failed"
+    outcome: ResidentTurnOutcome
   ): Promise<void | readonly ControlActionEnvelope[]> {
     this.#returnedTurns.set(prepared.key, { turn: prepared.nativeTurn ?? prepared.turn, onTrace: prepared.onTrace });
     if (this.#current === prepared) {
@@ -1307,10 +1395,13 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
     }
     if (disposeFailure) cleanupFailures.push({ resource: "turn-transport", reason: redactTrace(
       disposeFailure instanceof Error ? disposeFailure.message : String(disposeFailure)).slice(0, 2000) });
-    const actions = outcome === "completed" && prepared.control
+    const actions = outcome !== "failed" && prepared.control
       ? await readStagedControlActions(prepared.control.stagingPath)
       : [];
     if (outcome === "completed" && !drainFailure && !disposeFailure) {
+      this.#participation = prepared.participation;
+      if (this.#nativeSession) await prepared.delivery?.acknowledge(this.#nativeSession,
+        (prepared.nativeTurn ?? prepared.turn).prompt, prepared.onTrace).catch(() => undefined);
       for (const index of [prepared.inputs.contextIndex, ...prepared.supplementaryIndexes]) {
         await this.#options.runtime.contextIndexes.acknowledge(index, prepared.inputs.projectPath,
           prepared.request.agent, this.#nativeSession).catch(() => undefined);
@@ -1333,6 +1424,8 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
     }
     if (cleanupFailures.length) console.warn("Resident turn transport cleanup incomplete", cleanupFailures);
     if (drainFailure) throw drainFailure.reason;
+    if (outcome === "truncated" && cleanupFailures.length)
+      throw adapterError("Native turn cleanup could not confirm safe continuation after output truncation");
     return actions;
   }
 
@@ -1350,7 +1443,7 @@ class StableTurnAuthorityBroker implements ResidentTurnAuthorityBroker {
 
   async #dispose(
     prepared: PreparedTurnAuthority,
-    outcome: "completed" | "failed"
+    outcome: ResidentTurnOutcome
   ): Promise<void> {
     prepared.detachSignal();
     const results = await Promise.allSettled([
@@ -2179,6 +2272,7 @@ function deriveControlTemplate(
         decisionBy: "main",
         allowUserIntervention: scope.allowUserIntervention,
         allowWorkflowReconfiguration: scope.allowWorkflowReconfiguration,
+        ...(request.project.git?.enabled === true ? { allowArtifactPublication: false } : {}),
         canComplete: scope.canComplete,
         allowFinishRoute: scope.allowFinishRoute,
         requireBridge: true
@@ -2297,6 +2391,7 @@ function discoveryCapabilityContext(
       ? { allowWorkflowReconfiguration: control.allowWorkflowReconfiguration }
       : {}),
     ...(control.canonicalFinalIntegration !== undefined ? { canonicalFinalIntegration: control.canonicalFinalIntegration } : {}),
+    ...(control.allowArtifactPublication === false ? { allowArtifactPublication: false } : {}),
     ...(control.allowAgentGitActions !== undefined
       ? { allowAgentGitActions: control.allowAgentGitActions }
       : {}),
@@ -2348,6 +2443,7 @@ function assertTurnControlAuthority(
     allowAgentOrchestrationReconfiguration:
       value.allowAgentOrchestrationReconfiguration === true,
     allowWorkflowReconfiguration: value.allowWorkflowReconfiguration === true,
+    allowArtifactPublication: value.allowArtifactPublication !== false,
     allowAgentGitActions: value.allowAgentGitActions === true,
     terminalPushObservation: value.terminalPushObservation,
     terminalPushCoordination: value.terminalPushCoordination,

@@ -80,7 +80,7 @@ describe("Gemini protocol routing (unit)", () => {
             {
               functionCall: {
                 id: "call-uuid-1",
-                name: "mcp_scion-mcp_run_check",
+                name: "mcp_scienceevolve-mcp_run_check",
                 args: { target: "unit", toolSummary: "Run check" }
               }
             }
@@ -93,7 +93,7 @@ describe("Gemini protocol routing (unit)", () => {
             {
               functionResponse: {
                 id: "call-uuid-1",
-                name: "mcp_scion-mcp_run_check",
+                name: "mcp_scienceevolve-mcp_run_check",
                 response: { result: "{\"ok\":true}" }
               }
             }
@@ -104,7 +104,7 @@ describe("Gemini protocol routing (unit)", () => {
         {
           functionDeclarations: [
             {
-              name: "mcp_scion-mcp_run_check",
+              name: "mcp_scienceevolve-mcp_run_check",
               description: "Check tool",
               parametersJsonSchema: {
                 type: "object",
@@ -140,7 +140,7 @@ describe("Gemini protocol routing (unit)", () => {
     expect(normalized.temperature).toBe(0.2);
     expect(normalized.tools).toEqual([
       expect.objectContaining({
-        name: "mcp_scion-mcp_run_check",
+        name: "mcp_scienceevolve-mcp_run_check",
         inputSchema: expect.objectContaining({
           type: "object",
           required: ["target", "toolSummary"]
@@ -163,14 +163,14 @@ describe("Gemini protocol routing (unit)", () => {
         content: "",
         toolCalls: [{
           id: "call-uuid-1",
-          name: "mcp_scion-mcp_run_check",
+          name: "mcp_scienceevolve-mcp_run_check",
           arguments: "{\"target\":\"unit\",\"toolSummary\":\"Run check\"}"
         }]
       },
       {
         role: "tool",
         toolCallId: "call-uuid-1",
-        name: "mcp_scion-mcp_run_check",
+        name: "mcp_scienceevolve-mcp_run_check",
         content: "{\"result\":\"{\\\"ok\\\":true}\"}"
       }
     ]);

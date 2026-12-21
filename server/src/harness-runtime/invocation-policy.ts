@@ -1,5 +1,5 @@
-import { runtimeSystemPrompt, withGlobalSystemPrompt } from "../global-system-prompt.js";
 import { HANDOFF_CHARACTER_LIMIT } from "../content-limits.js";
+import { runtimeSystemPrompt, withGlobalSystemPrompt } from "../global-system-prompt.js";
 import { selectedSkillInstructions } from "./selected-skills.js";
 import { nativeInputReferences } from "./filesystem-authority.js";
 import { normalizeNativeToolGuidance } from "../prompt.js";
@@ -57,7 +57,7 @@ export function compileWorkflowPrompt(
   request: AgentRunRequest,
   inputs: InvocationInputs,
   policy: InvocationPolicy,
-  options: { inlineInbox?: string; recoveryNote?: string } = {}
+  options: { inlineInbox?: string; recoveryNote?: string; stableText?: (key: string, body: string) => string } = {}
 ): string {
   if (request.handoffRewrite) {
     if (!options.inlineInbox?.trim()) throw new Error("Missing original-author handoff rewrite request");
@@ -67,7 +67,7 @@ export function compileWorkflowPrompt(
 }
 
 function workflowPrompt(request: AgentRunRequest, inputs: InvocationInputs, policy: InvocationPolicy,
-  options: { inlineInbox?: string; recoveryNote?: string }): string {
+  options: { inlineInbox?: string; recoveryNote?: string; stableText?: (key: string, body: string) => string }): string {
   if (request.kind === "main" && request.resumeThreadId && request.terminalControlRepair) {
     const rejection = request.terminalControlRepair.rejectedAction;
     const targets = request.control?.mainCapabilities?.routeCandidates ?? request.control?.candidates;
@@ -76,6 +76,7 @@ function workflowPrompt(request: AgentRunRequest, inputs: InvocationInputs, poli
   }
   const mechanismTurn = Boolean(request.terminalPushObservation || request.terminalPushCoordination || request.worktreeClosing);
   const mandate = mechanismTurn ? "" : normalizeNativeToolGuidance(request.project.agents[request.agent].instructions);
+  const stable = options.stableText ?? ((_key: string, body: string) => body);
   const task = options.inlineInbox ?? "";
   const recovery = [
     options.recoveryNote,
@@ -85,12 +86,12 @@ function workflowPrompt(request: AgentRunRequest, inputs: InvocationInputs, poli
     !mechanismTurn ? request.siiResumePrompt : undefined
   ].filter(Boolean).join("\n\n");
   return [
-    request.agent === "main" && request.kind === "main" ? runtimeSystemPrompt("main") : undefined,
+    request.agent === "main" && request.kind === "main" ? stable("main-policy", runtimeSystemPrompt("main")) : undefined,
     policy.constraintPrompt,
     nativeInputReferences(inputs),
     (request.project.agents[request.agent].harness ?? "codex") === "codex"
       ? selectedSkillInstructions([...policy.skillPaths, ...policy.autoSkillPaths]) : undefined,
-    mandate ? `用户 Prompt：\n${mandate}` : undefined,
+    mandate ? stable("mandate", `用户 Prompt：\n${mandate}`) : undefined,
     `最终交接正文最多 ${HANDOFF_CHARACTER_LIMIT} 个字符。简要说明结论、证据路径和待办，详细结果保存在工作区。`,
     `项目入口：${inputs.projectPath}\n\n本轮直接消息：\n${task}`,
     recovery ? `来源：ScienceEvolve\n内容：${recovery}` : undefined,

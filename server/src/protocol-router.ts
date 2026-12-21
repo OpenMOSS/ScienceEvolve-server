@@ -2,6 +2,7 @@ import type { AgentProtocol, GatewayProtocol } from "./agent-runtime.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { redactTrace } from "./utils.js";
+import { modelFailurePresentation, MODEL_BALANCE_CODE, MODEL_OUTPUT_LIMIT_CODE, MODEL_RATE_LIMIT_CODE, MODEL_TOOL_FORMAT_CODE } from "./internal/shared/project-balance.js";
 import { configuredModelContextWindow, modelAutoCompactTokenLimit } from "./model-context.js";
 import { injectionTokenEstimate, type InjectionBudget } from "./context-injection-budget.js";
 import {
@@ -121,7 +122,8 @@ export interface ProtocolToolArgumentsValidation {
 /** A provider/tool-call protocol failure retained by one invocation-local proxy. */
 export interface ProtocolProxyFailure {
   code: "PROTOCOL_TOOL_ARGUMENTS_INVALID" | "MODEL_PROVIDER_FAILED" | "MODEL_CONTEXT_LIMIT_EXCEEDED" |
-    "MODEL_AUTHENTICATION_FAILED" | "MODEL_REQUEST_INVALID" | "CONTEXT_INJECTION_LIMIT_EXCEEDED";
+    "MODEL_AUTHENTICATION_FAILED" | typeof MODEL_BALANCE_CODE | typeof MODEL_RATE_LIMIT_CODE | typeof MODEL_TOOL_FORMAT_CODE |
+    typeof MODEL_OUTPUT_LIMIT_CODE | "MODEL_REQUEST_INVALID" | "CONTEXT_INJECTION_LIMIT_EXCEEDED";
   httpStatus?: number;
   requestedTokens?: number;
   limitTokens?: number;
@@ -783,12 +785,12 @@ function historicalOrphanedToolFeedback(messages: NormalizedMessage[]): { messag
 function firstInvalidNormalizedToolCall(
   toolCalls: Array<{ name: string; arguments: string }>,
   context: { sourceProtocol: AgentProtocol; targetProtocol: GatewayProtocol; model: string;
-    sourceTools?: ProtocolTool[]; onNativeError?: (failure: ProtocolProxyFailure) => void }
+    sourceTools?: ProtocolTool[]; validateToolArguments?: boolean; onNativeError?: (failure: ProtocolProxyFailure) => void }
 ): ProtocolProxyFailure | undefined {
   for (const [toolIndex, tool] of toolCalls.entries()) {
     const failure = invalidToolArguments(tool, { ...context, toolIndex });
     if (!failure) continue;
-    if (context.sourceProtocol !== "anthropic-messages" && context.sourceProtocol !== "gemini" &&
+    if (!context.validateToolArguments && context.sourceProtocol !== "anthropic-messages" && context.sourceProtocol !== "gemini" &&
         !isClientToolSearch(tool.name, context.sourceTools)) {
       context.onNativeError?.(failure);
       continue;
@@ -814,6 +816,9 @@ export interface ProtocolProxyOptions {
   /** Server-owned invocation transport seam for isolated acceptance faults.
    * Applies only to model POSTs; normal retry/fallback remains below. */
   modelFetch?: GatewayModelFetch;
+  /** Surface malformed provider tool JSON to invocation recovery when the
+   * native client cannot deliver the parser feedback to the model. */
+  validateToolArguments?: boolean;
   sourceProtocol: AgentProtocol;
   targetProtocol: GatewayProtocol;
   gatewayUrl: string;
@@ -1053,6 +1058,16 @@ function latestProxyFailure(state: ProxyState): ProtocolProxyFailure | undefined
 
 function gatewayErrorMessage(state: ProxyState, sequence: number, model: string, status: number, body: unknown): string {
   const original = mapProtocolError(state.options.targetProtocol, status, body, [state.options.gatewayApiKey, state.token]).message;
+  const envelope = optionalObjectValue(body);
+  const providerError = envelope?.error ?? optionalObjectValue(envelope?.response)?.error ?? body;
+  const failure = modelFailurePresentation(status, providerError, original);
+  if (failure && failure.kind !== "model-error") {
+    if ((state.providerFailure?.sequence ?? 0) <= sequence) state.providerFailure = {
+      sequence, failure: { code: failure.code, httpStatus: status, message: failure.message,
+        sourceProtocol: state.options.sourceProtocol, targetProtocol: state.options.targetProtocol, model }
+    };
+    return failure.message;
+  }
   const limit = (status === 400 || status === 413 || status === 200) ? contextLimitError(body) : undefined;
   if (!limit) {
     if ((state.providerFailure?.sequence ?? 0) <= sequence) state.providerFailure = {
@@ -1747,6 +1762,7 @@ async function handleProxyRequest(
     firstInvalidNormalizedToolCall(toolCalls, {
       sourceProtocol: state.options.sourceProtocol,
       targetProtocol: state.options.targetProtocol,
+      validateToolArguments: state.options.validateToolArguments,
       model: requestModel,
       sourceTools: normalized.tools,
       onNativeError: (failure) => trace("status", "Tool argument error delivered to the native Harness for Agent correction", {
@@ -2446,7 +2462,8 @@ async function handleProxyRequest(
           },
           (text, itemId) => (normalized.tools?.length ?? 0) > 0
             ? state.options.onVisibleReasoningSummaryDelta?.(text, `${usageId}:${itemId}`)
-            : undefined
+            : undefined,
+          state.options.validateToolArguments
         );
         returnedToolNames = streamResult.toolNames;
         completedProviderResponse = streamResult.completed;
@@ -4292,7 +4309,8 @@ async function streamProxyResponse(
   ) => Promise<void>,
   downstreamHeartbeatMs = 15_000,
   onProviderError?: (body: unknown) => string,
-  onPublicSummary?: (text: string, itemId: string) => void | Promise<void>
+  onPublicSummary?: (text: string, itemId: string) => void | Promise<void>,
+  validateToolArguments = false
 ): Promise<StreamProxyResult> {
   const observePublicSummary = async (value: unknown) => {
     if (target !== "responses" || !value || typeof value !== "object") return;
@@ -4797,7 +4815,7 @@ async function streamProxyResponse(
       }
     );
     if (failure) {
-      if (source !== "anthropic-messages" && source !== "gemini" &&
+      if (!validateToolArguments && source !== "anthropic-messages" && source !== "gemini" &&
           !isClientToolSearch(sourceToolNames.get(toolIndex) ?? "", sourceTools)) {
         trace?.("Tool argument error delivered to the native Harness for Agent correction", {
           diagnostic: true, diagnosticKind: "proxy.tool.arguments", errorCode: failure.code,

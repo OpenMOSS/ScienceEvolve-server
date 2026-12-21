@@ -184,6 +184,7 @@ export class AgyAdapter extends AdapterBase implements HarnessAdapter {
       invocationId: spec.invocationId,
       mapEvent: agyOfficialEventMapper(),
       onActivity: request.onModelActivity,
+      onContextCompacted: context.onContextCompacted,
       onNativeUserInput: context.onNativeUserInput,
       onFullAssistantMessage: (message) => {
         if (message.trim()) lastNonEmptySegment = message;
@@ -429,7 +430,7 @@ export class AgyAdapter extends AdapterBase implements HarnessAdapter {
         await notificationTail;
         const finalHandoff = (currentSegment.trim() ? currentSegment : lastNonEmptySegment).trim();
         bridge.feed(`${JSON.stringify({
-          method: "scion/acp.turn_completed",
+          method: "scienceevolve/acp.turn_completed",
           params: {
             sessionId: activeSessionId,
             stopReason,

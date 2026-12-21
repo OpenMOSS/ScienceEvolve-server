@@ -11,6 +11,7 @@ import { ProjectStorage } from "../src/storage.js";
 import { SkillCatalog } from "../src/skill-catalog.js";
 import { Orchestrator } from "../src/orchestrator.js";
 import { createApp } from "../src/app.js";
+import { SearchTreeRequestError } from "../src/search-tree.js";
 import { CollaborationStateError } from "../src/collaboration-state/errors.js";
 import { AgentInterruptedError } from "../src/codex-runner.js";
 import { GatewayStore } from "../src/agent-runtime.js";
@@ -167,6 +168,22 @@ describe("HTTP API", () => {
     const catalog = await request(app).get("/api/skills").expect(200);
     expect(catalog.body).not.toHaveProperty("examples");
     expect(catalog.body.skills.some((skill: { name: string }) => skill.name === "scienceevolve-aris")).toBe(false);
+  });
+
+  it.each([403, 409] as const)("preserves search tree status %s and redacts diagnostics", async status => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-tree-api-"));
+    temporaryRoots.push(root);
+    const eventHub = new EventHub();
+    const storage = new ProjectStorage(root, eventHub);
+    const orchestrator = {
+      async searchTree() { throw new SearchTreeRequestError(status, "Conflict: Bearer private-test-token-123456"); }
+    } as unknown as Orchestrator;
+    const app = createApp({ orchestrator, storage, eventHub, skills: testSkillCatalog(),
+      config: { modelSuggestions: ["test-model"], maxEventHistory: 2 } });
+    const response = await request(app).post("/api/projects/prj_tree/search-tree")
+      .send({ operation: "overview" }).expect(status);
+    expect(response.body.error).toContain("Conflict");
+    expect(response.body.error).not.toContain("private-test-token");
   });
 
   it("reports a Pause superseded by Stop as a lifecycle conflict", async () => {
@@ -1454,7 +1471,7 @@ describe("HTTP API", () => {
     temporaryRoots.push(root);
     const eventHub = new EventHub();
     const storage = new ProjectStorage(root, eventHub);
-    const calls: Array<{ projectId: string; message: string }> = [];
+    const calls: Array<{ projectId: string; message: string; interventionId?: string }> = [];
     const now = new Date().toISOString();
     const project = {
       id: "prj_00000000000000000000000000000001",
@@ -1483,8 +1500,8 @@ describe("HTTP API", () => {
       }
     } as unknown as Awaited<ReturnType<Orchestrator["getProject"]>>;
     const orchestrator = {
-      respondToUserIntervention: async (projectId: string, message: string) => {
-        calls.push({ projectId, message });
+      respondToUserIntervention: async (projectId: string, message: string, interventionId?: string) => {
+        calls.push({ projectId, message, interventionId });
         return project;
       }
     } as unknown as Orchestrator;
@@ -1513,11 +1530,11 @@ describe("HTTP API", () => {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: "Login complete." })
+        body: JSON.stringify({ message: "Login complete.", interventionId: "usr_api" })
       });
       expect(response.status).toBe(200);
       expect(calls).toEqual([
-        { projectId: project!.id, message: "Login complete." }
+        { projectId: project!.id, message: "Login complete.", interventionId: "usr_api" }
       ]);
     } finally {
       server.closeAllConnections();

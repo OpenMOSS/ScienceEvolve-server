@@ -165,7 +165,8 @@ async function buildCodexLaunch(input: ResidentAdapterLaunchRequest) {
       } } : {}),
       yolo
     }),
-    ...(spec.policy.webSearch ? ["--search"] : []),
+    // The CLI may otherwise default to cached search even while the switch is off.
+    ...(spec.policy.webSearch ? ["--search"] : ["-c", 'web_search="disabled"']),
     "-m", spec.model,
     "app-server", "--listen", "stdio://"
   ];
@@ -228,7 +229,7 @@ async function buildPiLaunch(input: ResidentAdapterLaunchRequest) {
   }
   const route = gatewayLaunchRoute(input);
   const contextWindow = gatewayModelContextWindow(request, spec.model);
-  await writePiModels(home, route.baseUrl, spec.model, contextWindow, Math.min(32_000, contextWindow), route.sourceProtocol);
+  await writePiModels(home, route.baseUrl, spec.model, contextWindow, Math.min(32_000, contextWindow), route.sourceProtocol, input.executable);
   await fs.writeFile(path.join(home, "auth.json"), "{}\n", { encoding: "utf8", mode: 0o600 });
   const extension = await resolvePiResidentExtension();
   const yolo = request.permission === "yolo";

@@ -2340,8 +2340,11 @@ function normalizeDisplaySelection(
     const path = asString(item.path).replaceAll("\\", "/").trim();
     const artifactId = asString(item.artifactId).trim();
     const commitSha = asString(item.commitSha).trim();
+    const sha256 = asString(item.sha256).trim();
+    const hasDigest = Object.prototype.hasOwnProperty.call(item, "sha256");
+    const hasCommit = Object.prototype.hasOwnProperty.call(item, "commitSha");
     const hasBinding = Object.prototype.hasOwnProperty.call(item, "artifactId") ||
-      Object.prototype.hasOwnProperty.call(item, "commitSha");
+      hasCommit || hasDigest;
     if (
       !agent ||
       !configuredNames.has(agent) ||
@@ -2349,14 +2352,15 @@ function normalizeDisplaySelection(
       path.startsWith("/") ||
       /^[A-Za-z]:\//.test(path) ||
       path.split("/").some((part) => part === ".." || part.startsWith(".")) ||
-      requireBinding && !hasBinding ||
-      hasBinding && (!artifactId || artifactId.length > 512 || !/^[a-f0-9]{40,64}$/.test(commitSha))
+      requireBinding && !hasCommit ||
+      hasBinding && (!artifactId || artifactId.length > 512 || hasCommit === hasDigest ||
+        (hasCommit ? !/^[a-f0-9]{40,64}$/.test(commitSha) : !/^[a-f0-9]{64}$/.test(sha256)))
     ) return undefined;
     return {
       agent,
       path,
       title: asString(item.title) || path.split("/").at(-1) || path,
-      ...(hasBinding ? { artifactId, commitSha } : {})
+      ...(hasBinding ? { artifactId, ...(hasCommit ? { commitSha } : { sha256 }) } : {})
     };
   };
   const primary = normalizeItem(data.primary);

@@ -362,14 +362,14 @@ describe("WorkflowCanvasRuntime fixed preview", () => {
     render(<WorkflowCanvasRuntime project={enabled} events={events} />);
     expect(searchTreeRequest).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "查看项目搜索树" }));
-    expect(await screen.findByRole("button", { name: "方向：Speed" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "节点：Speed" })).toBeInTheDocument();
     expect(searchTreeRequest).toHaveBeenCalledWith(project.id, { operation: "overview" });
     fireEvent.click(screen.getByRole("button", { name: "返回 Workflow" }));
     fireEvent.click(screen.getByLabelText("运行 Workflow 缩略画布，点击打开大画布"));
     const workflow = screen.getByRole("dialog", { name: "运行 Workflow 画布" });
     const frame = within(workflow).getByLabelText("运行 Workflow 大画布");
     fireEvent.click(within(workflow).getByRole("button", { name: "查看项目搜索树" }));
-    expect(await screen.findByRole("button", { name: "方向：Speed" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "节点：Speed" })).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("dialog", { name: "项目搜索树" }), { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "项目搜索树" })).toBeNull();
     expect(screen.getByRole("dialog", { name: "运行 Workflow 画布" })).toBe(workflow);

@@ -32,7 +32,7 @@ export function normalizeScopedRuntime(data: Record<string, unknown>) {
       ["id", "projectId", "groupRunId", "arrivalRequestId", "agentId", "ownershipEpoch", "executionBranch", "worktreePath", "status"]),
     scopedGroupIssues: records<NonNullable<Project["scopedGroupIssues"]>[number]>(data.scopedGroupIssues,
       ["id", "groupRunId", "kind", "arrivalRequestId"],
-      ["id", "groupRunId", "kind", "sequence", "arrivalRequestId", "reason", "finalOwnershipEpoch"]),
+      ["id", "groupRunId", "kind", "sequence", "arrivalRequestId", "reason", "finalOwnershipEpoch", "retryAt"]),
     scopedManagementTurns: records<NonNullable<Project["scopedManagementTurns"]>[number]>(data.scopedManagementTurns,
       ["groupRunId", "agentId", "invocationId", "status"],
       ["projectId", "groupRunId", "agentId", "invocationId", "coordinatorEpoch", "status", "runtimePath"]),

@@ -5,7 +5,7 @@ import type { SearchTreeConfig } from "../types";
 import { SearchTreeEditor, SearchTreePanel } from "./SearchTree";
 
 type SearchTreeDialogProps = { onClose: () => void } & (
-  | { projectId: string }
+  | { projectId: string; agents?: string[] }
   | { value?: SearchTreeConfig; files: { path: string }[]; onChange: (value: SearchTreeConfig | undefined) => void }
 );
 
@@ -44,7 +44,7 @@ export function SearchTreeDialog(props: SearchTreeDialogProps) {
       <span className="search-tree-draft-status">{runtime ? "与 Agent 共用项目搜索树 · 节点修改后请保存" : "修改已同步到课题草稿，请保存课题"}</span>
     </header>
     <div className="search-tree-dialog-body">{runtime
-      ? <SearchTreePanel projectId={props.projectId} defaultOpen />
+      ? <SearchTreePanel projectId={props.projectId} agents={props.agents} defaultOpen />
       : <SearchTreeEditor value={props.value} files={props.files} onChange={props.onChange} defaultOpen />}</div>
   </section>, document.body);
 }

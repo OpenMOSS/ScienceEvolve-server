@@ -506,7 +506,7 @@ describe("Antigravity (agy) event mapping and Code Gate compatibility", () => {
           name: "mcp_openfars-web_web_search",
           status: "in_progress",
           kind: "other",
-          rawInput: { query: "scion", toolSummary: "Search" }
+          rawInput: { query: "scienceevolve", toolSummary: "Search" }
         }
       }
     });
@@ -526,7 +526,7 @@ describe("Antigravity (agy) event mapping and Code Gate compatibility", () => {
       }
     });
     await bridge.accept({
-      method: "scion/acp.turn_completed",
+      method: "scienceevolve/acp.turn_completed",
       params: {
         sessionId: "sess-1",
         stopReason: "end_turn",
@@ -546,7 +546,7 @@ describe("Antigravity (agy) event mapping and Code Gate compatibility", () => {
     expect(shellStart.tool?.toolType).toBe("shell");
     expect(String(shellStart.tool?.input)).toContain("\"command\":\"node verifier.mjs\"");
 
-    const gateRoot = await fs.mkdtemp(path.join(os.tmpdir(), "scion-agy-gate-"));
+    const gateRoot = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-agy-gate-"));
     roots.push(gateRoot);
     const gate: WorkflowGate = {
       id: "quality",
@@ -623,7 +623,7 @@ describe("Antigravity (agy) event mapping and Code Gate compatibility", () => {
 
 describe("Antigravity (agy) one-shot adapter, Ultra isolation locks, and native input history", () => {
   it("isolates HOME/USERPROFILE, authenticates with gemini-api-key, hydrates MCP output, and reads native transcript", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "scion-agy-oneshot-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-agy-oneshot-"));
     roots.push(root);
     const fakeBin = await createFakeAgyExecutable(root);
     const capturePath = path.join(root, "capture.json");
@@ -650,11 +650,11 @@ describe("Antigravity (agy) one-shot adapter, Ultra isolation locks, and native 
       });
 
       // Because CommonProcessHost strips non-safe env vars, wrap the fake binary in a tiny
-      // launcher script that sets FAKE_AGY_CAPTURE directly while preserving all SCION env vars.
+      // launcher script that sets FAKE_AGY_CAPTURE directly while preserving all ScienceEvolve env vars.
       const wrapperPath = path.join(root, "fake-agy-wrapper.cjs");
       await fs.writeFile(
         wrapperPath,
-        `process.env.FAKE_AGY_CAPTURE = ${JSON.stringify(capturePath)};\n` +
+        `#!/usr/bin/env node\nprocess.env.FAKE_AGY_CAPTURE = ${JSON.stringify(capturePath)};\n` +
         `process.env.FAKE_AGY_MODE = "normal";\n` +
         `require(${JSON.stringify(fakeBin)});\n`,
         { encoding: "utf8", mode: 0o755 }
@@ -756,14 +756,14 @@ describe("Antigravity (agy) one-shot adapter, Ultra isolation locks, and native 
   });
 
   it("aborts fail-closed before session/prompt if session/new returns _meta.antigravity.tier", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "scion-agy-tier-lock-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-agy-tier-lock-"));
     roots.push(root);
     const fakeBin = await createFakeAgyExecutable(root);
     const capturePath = path.join(root, "capture-tier.json");
     const wrapperPath = path.join(root, "fake-agy-tier.cjs");
     await fs.writeFile(
       wrapperPath,
-      `process.env.FAKE_AGY_CAPTURE = ${JSON.stringify(capturePath)};\n` +
+      `#!/usr/bin/env node\nprocess.env.FAKE_AGY_CAPTURE = ${JSON.stringify(capturePath)};\n` +
       `process.env.FAKE_AGY_MODE = "tier-on-new";\n` +
       `require(${JSON.stringify(fakeBin)});\n`,
       { encoding: "utf8", mode: 0o755 }
@@ -804,7 +804,7 @@ describe("Antigravity (agy) Workflow v3 resident codec lifecycle", () => {
   });
 
   it("runs multi-turn resident execution, hydrates MCP output, closes, and resumes cleanly in Process 2", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "scion-agy-resident-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-agy-resident-"));
     roots.push(root);
     const home = path.join(root, "agy-home");
     const workspace = path.join(root, "workspace");
@@ -938,7 +938,7 @@ describe("Antigravity (agy) Workflow v3 resident codec lifecycle", () => {
   });
 
   it("rejects resident open fail-closed if session/resume reports a personal tier", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "scion-agy-res-tier-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "scienceevolve-agy-res-tier-"));
     roots.push(root);
     const home = path.join(root, "agy-home");
     const workspace = path.join(root, "workspace");
@@ -1010,20 +1010,19 @@ describe("Antigravity (agy) Workflow v3 resident codec lifecycle", () => {
       (entry) => entry.name === "SCIENCEEVOLVE_MCP_ALLOW_TOOL_SUMMARY" && entry.value === "1"
     )).toBe(true);
 
-    const tools = [
+    const unionTools = [
       ...mainAssistanceTools(),
-      ...workflowGateTools(),
-      ...searchTreeTools()
+      ...workflowGateTools()
     ];
 
     // Default harnesses (codex/pi/dsh) must receive untouched schemas without toolSummary.
-    const unchanged = adaptControlToolsForHost(tools, {});
+    const unchanged = adaptControlToolsForHost([...unionTools, ...searchTreeTools()], {});
     expect(JSON.stringify(unchanged)).not.toContain("toolSummary");
 
-    // Antigravity host flag allows toolSummary on strict union branches (including nested search_tree)
+    // Antigravity host flag allows toolSummary on strict union branches
     // while keeping additionalProperties: false intact.
-    const adapted = adaptControlToolsForHost(tools, { SCIENCEEVOLVE_MCP_ALLOW_TOOL_SUMMARY: "1" });
-    for (const tool of adapted) {
+    const adaptedUnions = adaptControlToolsForHost(unionTools, { SCIENCEEVOLVE_MCP_ALLOW_TOOL_SUMMARY: "1" });
+    for (const tool of adaptedUnions) {
       const schema = tool.inputSchema as Record<string, unknown>;
       const collectLeafBranches = (node: Record<string, unknown>): Array<Record<string, unknown>> => {
         if (Array.isArray(node.anyOf)) {
@@ -1038,5 +1037,16 @@ describe("Antigravity (agy) Workflow v3 resident codec lifecycle", () => {
         expect((leaf.properties as Record<string, unknown>)?.toolSummary).toEqual({ type: "string" });
       }
     }
+
+    // search_tree uses a flat top-level object schema (no top-level anyOf),
+    // which agy handles natively; adaptControlToolsForHost must leave it intact.
+    const [adaptedSearchTree] = adaptControlToolsForHost(searchTreeTools(), {
+      SCIENCEEVOLVE_MCP_ALLOW_TOOL_SUMMARY: "1"
+    });
+    const searchTreeSchema = adaptedSearchTree!.inputSchema as Record<string, unknown>;
+    expect(searchTreeSchema.type).toBe("object");
+    expect(searchTreeSchema.additionalProperties).toBe(false);
+    expect(searchTreeSchema.anyOf).toBeUndefined();
+    expect(JSON.stringify(searchTreeSchema)).not.toContain("toolSummary");
   });
 });

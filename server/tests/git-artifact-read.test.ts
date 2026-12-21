@@ -51,6 +51,37 @@ async function fixture(schemaVersion = 3, agent = "writer") {
 }
 
 describe("accepted Git artifact reads", () => {
+  it("serves only the recorded version of a selected non-Git publication", async () => {
+    const f = await fixture();
+    f.state.git!.enabled = false;
+    const content = "first";
+    const sha256 = createHash("sha256").update(content).digest("hex");
+    const artifact: ArtifactRecord = { id:"a1", agent:"writer", path:"report.md", title:"Report", kind:"markdown",
+      description:"Selected report", size:content.length, sha256, updatedAt:"2026-01-01T00:00:00Z" };
+    f.state.artifacts = [artifact];
+    const workspace = path.join(f.projectRoot, "workspaces");
+    await fs.mkdir(workspace, { recursive:true });
+    const file = path.join(workspace, artifact.path);
+    await fs.writeFile(file, content);
+    const base = `/api/projects/${f.state.id}/artifacts`;
+    const binding = { artifactId:artifact.id, sha256 };
+    const download = base + "/content/agent/writer/live/report.md";
+    const preview = base + "/preview/agent/writer/live/report.md";
+    await request(f.app).get(download).query({ ...binding, download:"1" }).expect(200,content);
+    await request(f.app).get(preview).query(binding).expect(200,content);
+    await request(f.app).get(download).query({ ...binding, artifactId:"wrong" }).expect(404);
+    await request(f.app).get(download).query({ ...binding, sha256:"a".repeat(64) }).expect(404);
+    await request(f.app).get(download).query({ sha256 }).expect(400);
+    await request(f.app).get(download).query({ ...binding, sha256:"bad" }).expect(400);
+    await fs.writeFile(file, "other");
+    await request(f.app).get(download).query({ ...binding, download:"1" }).expect(409);
+    await request(f.app).get(preview).query(binding).expect(409);
+    const newRecord = { ...artifact, id:"a2", sha256:createHash("sha256").update("other").digest("hex") };
+    f.state.artifacts.push(newRecord);
+    await request(f.app).get(download).query(binding).expect(409);
+    await request(f.app).get(preview).query({ artifactId:newRecord.id, sha256:newRecord.sha256 }).expect(200,"other");
+  });
+
   it("reads a published Unicode source by path when a Notebook proxy re-encodes query parameters", async () => {
     const agent = "研究总编";
     const f = await fixture(3, agent);

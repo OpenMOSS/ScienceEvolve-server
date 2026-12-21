@@ -2122,9 +2122,12 @@ function captureLinuxProcessTreeIdentity(pid: number): LinuxProcessTreeIdentity 
     readFileSync("/proc/self/stat", "utf8").split(" ", 1)[0] ?? "",
     10
   );
-  if (!Number.isSafeInteger(parentProcPid) || parentProcPid <= 1) {
+  // In a container the spawning service can be PID 1. Its PID is only used
+  // to verify parentage; the detached child must still be a valid group leader.
+  if (!Number.isSafeInteger(parentProcPid) || parentProcPid < 1) {
     throw new Error("invalid parent process identity");
   }
+  const parentPidNamespace = readlinkSync("/proc/self/ns/pid");
   for (const entry of readdirSync("/proc")) {
     if (!/^\d+$/.test(entry)) continue;
     const procPid = Number.parseInt(entry, 10);
@@ -2144,7 +2147,9 @@ function captureLinuxProcessTreeIdentity(pid: number): LinuxProcessTreeIdentity 
       if (parentPid !== parentProcPid || processGroupId !== procPid || sessionId !== procPid) {
         continue;
       }
-      return readLinuxProcessTreeIdentity(pid, procPid);
+      const identity = readLinuxProcessTreeIdentity(pid, procPid);
+      assertLinuxProcessTreeIdentity(identity);
+      if (identity.pidNamespace === parentPidNamespace) return identity;
     } catch { /* Candidate exited during capture. */ }
   }
   throw new Error("spawned process identity is unavailable");
