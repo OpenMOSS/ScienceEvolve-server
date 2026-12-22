@@ -44,6 +44,15 @@ ScienceEvolve 是论文 [Rethinking Scientific Discovery in the Agentic Era](htt
 
 ## 近期更新
 
+### 2026-12-21
+
+- Workflow v3 统一调度多个 Agent 的并行任务，支持从中断处继续执行。
+- 多个 Agent 可在同一棵搜索树上认领任务、记录实验结果，并独立复核彼此的结论。
+- 在与 Main 的对话中查看指令是否送达、工作流调整是否生效。
+- 新增 Google Antigravity（`agy`）支持。
+
+> **升级提示**　如果项目仍在使用旧版 Workflow，请先停止写入并备份数据目录和 SQLite 数据库，再按[离线迁移指南](docs/workflow-v3-migration.md)升级到 v3。
+
 ### 2026-11-23
 
 - 在工作区与 Main 对话，查看项目进度。
@@ -56,7 +65,7 @@ ScienceEvolve 是论文 [Rethinking Scientific Discovery in the Agentic Era](htt
 
 > “这里有一个泊松方程求解器。请探索两种改进方案，验证收敛性，比较误差，并整理成报告。”
 
-在画布中连接计划、并行探索、实现和评审。Main 负责协调任务与确认完成，Worker 负责研究、实验、编码和评审等具体工作；每个 Agent 可独立选择 **Codex、DSH 或 pi**，并配置模型、提示词、Skills 与 MCP 工具。
+在画布中连接计划、并行探索、实现和评审。Main 负责协调任务与确认完成，Worker 负责研究、实验、编码和评审等具体工作；每个 Agent 可独立选择 **Codex、DSH、pi 或 Antigravity（`agy`）**，并配置模型、提示词、Skills 与 MCP 工具。
 
 <div align="center">
 
@@ -255,6 +264,8 @@ npm run dev
 ### 2. 连接模型
 
 打开 **“全局网关库”**，填写模型服务的 HTTPS 地址和 API key，选择协议与可用模型，保存并设为默认网关。点击 **“测试连接”**，在 Harness/model 矩阵中验证将要使用的组合。每个 Agent 的模型和思考选项都应与该网关实际支持的选项一致。
+
+**Antigravity（`agy`）** 需要配置模型网关。请在运行 Server 的机器上安装 `agy`，然后在 Agent 属性面板中选择 Antigravity、网关和模型。ScienceEvolve 不会使用个人 Google 账号的登录凭据。
 
 ### 3. 手动导入一个 Workflow
 

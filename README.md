@@ -44,6 +44,15 @@ ScienceEvolve is the autonomous version of the research framework presented in [
 
 ## What's New
 
+### 2026-12-21
+
+- Workflow v3 coordinates parallel tasks across Agents and lets you resume interrupted work.
+- Agents can claim tasks, record experiment results, and independently verify each other’s findings in a shared search tree.
+- Check the conversation with Main to see whether your instructions arrived and workflow changes took effect.
+- Added support for Google Antigravity (`agy`).
+
+> **Upgrade**　For projects using an earlier Workflow version, stop all writes and back up the data directory and SQLite database. Then follow the [offline migration guide](docs/workflow-v3-migration.md) to upgrade to v3.
+
 ### 2026-11-23
 
 - Chat with Main and track progress in the workspace.
@@ -56,7 +65,7 @@ ScienceEvolve is the autonomous version of the research framework presented in [
 
 > “Here is a Poisson solver. Explore two improvements, validate convergence, compare the errors, and write a report.”
 
-Connect planning, parallel exploration, implementation, and review on the canvas. Main coordinates the work and confirms completion; Workers handle research, experiments, coding, and review. Each Agent can select **Codex, DSH, or pi**, with its own model, prompt, Skills, and MCP tools.
+Connect planning, parallel exploration, implementation, and review on the canvas. Main coordinates the work and confirms completion; Workers handle research, experiments, coding, and review. For each Agent, choose **Codex, DSH, pi, or Antigravity (`agy`)** and configure its model, prompt, Skills, and MCP tools.
 
 <div align="center">
 
@@ -255,6 +264,8 @@ Open **<http://127.0.0.1:5173>**. The [API health endpoint](http://127.0.0.1:431
 ### 2. Connect a model
 
 Open **“全局网关库” (global gateway library)**, enter your model service's HTTPS endpoint and API key, select its protocol and available models, save it, and set it as default. Click **“测试连接” (test connection)** and validate your intended Harness/model combination in the matrix. Each Agent's model and reasoning option must be supported by that gateway.
+
+**Antigravity (`agy`)** requires a model gateway. Install `agy` on the machine running Server, then select Antigravity, a gateway, and a model in the Agent properties panel. ScienceEvolve does not use your personal Google login.
 
 ### 3. Import a Workflow manually
 
